@@ -1,0 +1,6 @@
+# local copies made before edits
+backup-*/
+# screen recordings
+recordings/
+# Finder
+.DS_Store

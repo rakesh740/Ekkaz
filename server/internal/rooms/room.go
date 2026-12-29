@@ -1,0 +1,677 @@
+package rooms
+
+import (
+	"fmt"
+	"math"
+	"math/rand"
+	"strings"
+	"time"
+
+	"eno-server/internal/bots"
+	"eno-server/internal/game"
+	"eno-server/internal/protocol"
+)
+
+const (
+	minPlayers = 2
+	maxPlayers = 6
+)
+
+// Timings are variables so tests can speed them up.
+var (
+	turnLimit      = 45 * time.Second // a human who takes longer is auto-played
+	emptyRoomTTL   = 5 * time.Minute
+	botDelayMin    = 800 * time.Millisecond
+	botDelayJitter = 900 * time.Millisecond
+	catchDelayMin  = 2000 * time.Millisecond
+	catchJitter    = 1500 * time.Millisecond
+	fxCap          = 4 * time.Second // the longest the table waits for animations
+	dealCap        = 8 * time.Second // the shuffle and deal are longer
+)
+
+var botNames = []string{"Robo", "Pixel", "Turbo", "Nova", "Byte", "Zippy", "Gizmo", "Sparky"}
+
+type member struct {
+	id     string // public id, safe to show other players
+	token  string // secret, proves identity on reconnect
+	name   string
+	bot    bool
+	client *Client // nil for bots and for disconnected humans
+	fx     bool    // sends fx_done when its animations finish
+}
+
+// controlledByBot is true when the server must play this seat's turns:
+// real bots, and humans who are currently disconnected.
+func (m *member) controlledByBot() bool { return m.bot || m.client == nil }
+
+type Room struct {
+	code string
+	mgr  *Manager
+	rng  *rand.Rand
+
+	inbox chan func()
+	quit  chan struct{}
+
+	// everything below is only touched from the room goroutine
+	members []*member
+	hostID  string
+	started bool
+	round   *game.Round
+	version int // bumped on every state change; stale timers compare against it
+	closed  bool
+
+	// turn timer: turnSeq changes whenever the player to act changes (a move was made);
+	// armedSeq is the turn the timer was last started for.
+	turnLimitD   time.Duration
+	turnSeq      int
+	armedSeq     int
+	turnDeadline time.Time
+	turnLeftD    time.Duration // what is left of a human's turn while the timer is stopped
+	timerGen     int           // changes whenever the turn timer is armed or stopped
+	announced    int           // how many finishers have been announced so far
+
+	waiting map[*member]bool // humans still animating: no bot move or timer until empty
+	dealing bool             // the next state is a fresh deal
+}
+
+func newRoom(code string, mgr *Manager, rng *rand.Rand) *Room {
+	return &Room{code: code, mgr: mgr, rng: rng, inbox: make(chan func(), 64), quit: make(chan struct{}),
+		turnLimitD: turnLimit, armedSeq: -1}
+}
+
+func (r *Room) run() {
+	for {
+		select {
+		case f := <-r.inbox:
+			f()
+		case <-r.quit:
+			return
+		}
+	}
+}
+
+// do queues work onto the room goroutine. Safe to call from anywhere.
+func (r *Room) do(f func()) {
+	select {
+	case r.inbox <- f:
+	case <-r.quit:
+	}
+}
+
+func (r *Room) after(d time.Duration, f func()) {
+	time.AfterFunc(d, func() { r.do(f) })
+}
+
+// ---------- membership ----------
+
+func cleanName(s string) string {
+	s = strings.TrimSpace(s)
+	if rs := []rune(s); len(rs) > 16 {
+		s = string(rs[:16])
+	}
+	if s == "" {
+		s = "Player"
+	}
+	return s
+}
+
+func (r *Room) find(c *Client) *member {
+	for _, m := range r.members {
+		if m.client == c {
+			return m
+		}
+	}
+	return nil
+}
+
+func (r *Room) seatOf(m *member) int {
+	for i, x := range r.members {
+		if x == m {
+			return i
+		}
+	}
+	return -1
+}
+
+func (r *Room) join(c *Client, in protocol.In) {
+	if r.closed {
+		c.sendError("room closed")
+		return
+	}
+	// Reconnect: same token takes the old seat back.
+	if in.Token != "" {
+		for _, m := range r.members {
+			if !m.bot && m.token == in.Token {
+				if m.client != nil && m.client != c {
+					m.client.sendError("signed in from another device")
+					m.client.room.Store(nil)
+					m.client.cancel()
+				}
+				m.client = c
+				m.fx = in.Fx
+				c.room.Store(r)
+				c.Send(protocol.Joined{Type: "joined", Code: r.code, Token: m.token, YouID: m.id})
+				r.broadcastRoom()
+				r.scheduleBots() // first, so the state carries the countdown
+				r.sendState(m)
+				return
+			}
+		}
+		c.sendError("seat no longer available")
+		return
+	}
+	if r.started && !r.gameOver() {
+		c.sendError("game already in progress")
+		return
+	}
+	r.resetFinishedGame()
+	if len(r.members) >= maxPlayers {
+		c.sendError("room is full")
+		return
+	}
+	m := &member{id: randomHex(3), token: randomHex(8), name: cleanName(in.Name), client: c, fx: in.Fx}
+	r.members = append(r.members, m)
+	if r.hostID == "" {
+		r.hostID = m.id
+	}
+	c.room.Store(r)
+	c.Send(protocol.Joined{Type: "joined", Code: r.code, Token: m.token, YouID: m.id})
+	r.broadcastRoom()
+}
+
+// disconnect is called when a socket drops. The seat is kept so the player can come back.
+func (r *Room) disconnect(c *Client) {
+	m := r.find(c)
+	if m == nil {
+		return
+	}
+	m.client = nil
+	r.broadcastRoom()
+	r.afterChange()
+	r.after(emptyRoomTTL, func() {
+		if !r.hasConnectedHuman() {
+			r.close()
+		}
+	})
+}
+
+func (r *Room) hasConnectedHuman() bool {
+	for _, m := range r.members {
+		if !m.bot && m.client != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Room) hasHuman() bool {
+	for _, m := range r.members {
+		if !m.bot {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Room) close() {
+	if r.closed {
+		return
+	}
+	r.closed = true
+	for _, m := range r.members {
+		if m.client != nil {
+			m.client.room.Store(nil)
+		}
+	}
+	r.mgr.remove(r.code)
+	close(r.quit)
+}
+
+// removeMember takes a member out of the room. Mid-match a leaving human is replaced by a bot.
+func (r *Room) removeMember(m *member) {
+	r.resetFinishedGame()
+	if r.started && !r.gameOver() {
+		m.bot = true
+		m.token = ""
+		if m.client != nil {
+			m.client.room.Store(nil)
+			m.client = nil
+		}
+	} else {
+		for i, x := range r.members {
+			if x == m {
+				r.members = append(r.members[:i], r.members[i+1:]...)
+				break
+			}
+		}
+		if m.client != nil {
+			m.client.room.Store(nil)
+			m.client = nil
+		}
+	}
+	if !r.hasHuman() {
+		r.close()
+		return
+	}
+	if r.hostID == m.id {
+		for _, x := range r.members {
+			if !x.bot && x != m {
+				r.hostID = x.id
+				break
+			}
+		}
+	}
+}
+
+// ---------- message handling ----------
+
+func (r *Room) handle(c *Client, in protocol.In) {
+	m := r.find(c)
+	if m == nil {
+		c.sendError("not in this room")
+		return
+	}
+	isHost := m.id == r.hostID
+	switch in.Type {
+	case "fx_done":
+		r.fxDone(m, in.Seq)
+		return
+	case "leave":
+		r.removeMember(m)
+		if !r.closed {
+			r.broadcastRoom()
+			r.afterChange()
+		}
+		return
+	case "add_bot":
+		if !isHost || r.started && !r.gameOver() {
+			c.sendError("only the host can add bots before the game starts")
+			return
+		}
+		if len(r.members) >= maxPlayers {
+			c.sendError("room is full")
+			return
+		}
+		r.resetFinishedGame()
+		r.members = append(r.members, &member{id: randomHex(3), name: r.freeBotName(), bot: true})
+		r.broadcastRoom()
+	case "remove":
+		if !isHost || r.started && !r.gameOver() {
+			c.sendError("only the host can remove players before the game starts")
+			return
+		}
+		r.resetFinishedGame()
+		for _, x := range r.members {
+			if x.id == in.ID && x.id != r.hostID && (x.bot || x.client == nil) {
+				r.removeMember(x)
+				break
+			}
+		}
+		r.broadcastRoom()
+	case "start":
+		if !isHost {
+			c.sendError("only the host can start the game")
+			return
+		}
+		if r.started && !r.gameOver() {
+			c.sendError("game already started")
+			return
+		}
+		if len(r.members) < minPlayers {
+			c.sendError("need at least 2 players (add a bot!)")
+			return
+		}
+		r.started = true
+		r.round = game.NewRound(len(r.members), r.rng.Intn(len(r.members)), r.rng)
+		r.announced = 0
+		r.turnSeq++
+		r.dealing = true
+		r.broadcastRoom()
+		r.afterChange()
+	default:
+		r.handleGame(m, in)
+	}
+}
+
+func (r *Room) gameOver() bool { return r.round != nil && r.round.Phase == game.PhaseOver }
+
+// resetFinishedGame returns the room to lobby mode after a finished game.
+func (r *Room) resetFinishedGame() {
+	if r.gameOver() {
+		r.started = false
+		r.round = nil
+	}
+}
+
+func (r *Room) freeBotName() string {
+	for _, n := range botNames {
+		taken := false
+		for _, m := range r.members {
+			if m.name == n {
+				taken = true
+			}
+		}
+		if !taken {
+			return n
+		}
+	}
+	return fmt.Sprintf("Bot%d", len(r.members)+1)
+}
+
+func (r *Room) handleGame(m *member, in protocol.In) {
+	if !r.started || r.round == nil || r.gameOver() {
+		m.client.sendError("no game in progress")
+		return
+	}
+	seat := r.seatOf(m)
+	rd := r.round
+	var err error
+	moved := true // did this action change whose turn it is?
+	switch in.Type {
+	case "play_card":
+		err = rd.PlayCard(seat, in.Idx, protocol.ParseColor(in.Color), in.Eno)
+		if err == nil && in.Eno && len(rd.Hands[seat]) <= 1 {
+			r.broadcastEvent(m.name + " says ENO!")
+		}
+	case "draw":
+		owed := rd.Pending
+		err = rd.Draw(seat)
+		if err == nil && owed > 0 {
+			r.broadcastEvent(fmt.Sprintf("%s drew %d cards.", m.name, owed))
+		}
+	case "pass":
+		err = rd.Pass(seat)
+	case "choose_color":
+		err = rd.ChooseColor(seat, protocol.ParseColor(in.Color))
+	case "call_eno":
+		moved = false
+		if rd.Vulnerable == seat {
+			rd.CallEno(seat)
+			r.broadcastEvent(m.name + " says ENO!")
+		} else {
+			err = fmt.Errorf("nothing to call")
+		}
+	case "catch_eno":
+		moved = false
+		err = r.catchEno(seat)
+	default:
+		err = fmt.Errorf("unknown message %q", in.Type)
+	}
+	if err != nil {
+		m.client.sendError(err.Error())
+		return
+	}
+	if moved {
+		r.turnSeq++
+	}
+	r.afterChange()
+}
+
+func (r *Room) catchEno(seat int) error {
+	caught, err := r.round.CatchEno(seat)
+	if err != nil {
+		return err
+	}
+	r.broadcastEvent(fmt.Sprintf("%s caught %s without ENO! +2 cards.", r.name(seat), r.name(caught)))
+	return nil
+}
+
+func (r *Room) name(seat int) string { return r.members[seat].name }
+
+// ---------- game flow ----------
+
+// afterChange runs after anything that may have altered the table.
+func (r *Room) afterChange() {
+	r.version++
+	if r.started && r.round != nil {
+		rd := r.round
+		for r.announced < len(rd.Finished) {
+			seat := rd.Finished[r.announced]
+			r.announced++
+			r.broadcastEvent(fmt.Sprintf("%s played their last card: %s place!", r.name(seat), ordinal(r.announced)))
+		}
+	}
+	r.hold() // arms the turn timer first, so the states below carry the countdown
+	r.broadcastStates()
+}
+
+// hold stops the table until every human who animates has reported the current
+// state as shown, or fxCap has passed. With nobody to wait for, play goes on at once.
+func (r *Room) hold() {
+	r.pauseTurnTimer()
+	wait := fxCap
+	if r.dealing {
+		wait, r.dealing = dealCap, false
+	}
+	r.waiting = map[*member]bool{}
+	if r.started && r.round != nil && !r.gameOver() {
+		for _, m := range r.members {
+			if !m.controlledByBot() && m.fx {
+				r.waiting[m] = true
+			}
+		}
+	}
+	if len(r.waiting) == 0 {
+		r.scheduleBots()
+		return
+	}
+	v := r.version
+	r.after(wait, func() {
+		if r.version == v && len(r.waiting) > 0 {
+			clear(r.waiting)
+			r.scheduleBots()
+		}
+	})
+}
+
+func (r *Room) fxDone(m *member, seq int) {
+	if seq != r.version || !r.waiting[m] {
+		return
+	}
+	delete(r.waiting, m)
+	if len(r.waiting) == 0 {
+		r.scheduleBots()
+	}
+}
+
+func (r *Room) pauseTurnTimer() {
+	if !r.turnDeadline.IsZero() {
+		r.turnLeftD = time.Until(r.turnDeadline)
+		r.turnDeadline = time.Time{}
+		r.timerGen++
+	}
+}
+
+func ordinal(n int) string {
+	switch n {
+	case 1:
+		return "1st"
+	case 2:
+		return "2nd"
+	case 3:
+		return "3rd"
+	}
+	return fmt.Sprintf("%dth", n)
+}
+
+// playFor makes a move for seat p using the bot brain and marks the turn as moved on.
+func (r *Room) playFor(p int) {
+	rd := r.round
+	if err := bots.Apply(rd, p, bots.Decide(rd, p, r.rng)); err != nil {
+		// Should never happen (bots only make legal moves); fall back to drawing so the game cannot stall.
+		_ = rd.Draw(p)
+	}
+	r.turnSeq++
+}
+
+// autoPlay runs when a human's turn timer expires.
+func (r *Room) autoPlay(gen int) {
+	if r.closed || r.round == nil || r.gameOver() || r.timerGen != gen {
+		return // the player moved in time (or the game changed)
+	}
+	p := r.round.Current
+	if r.members[p].controlledByBot() {
+		return // the bot path already handles this turn
+	}
+	r.broadcastEvent(r.name(p) + " ran out of time: played automatically")
+	r.playFor(p)
+	r.afterChange()
+}
+
+// scheduleBots arranges the next automatic action: a bot move, the 45-second timer for a
+// human's turn, or a bot catching a missed ENO. It does nothing while animations play.
+func (r *Room) scheduleBots() {
+	if !r.started || r.round == nil || r.closed || r.gameOver() {
+		r.turnDeadline = time.Time{}
+		return
+	}
+	if len(r.waiting) > 0 {
+		return
+	}
+	rd := r.round
+	v := r.version
+	actor := rd.Current
+	if r.members[actor].controlledByBot() {
+		r.turnDeadline = time.Time{} // bots do not get a visible timer
+		delay := botDelayMin + time.Duration(r.rng.Int63n(int64(botDelayJitter)))
+		r.after(delay, func() {
+			if r.version != v || r.closed || r.gameOver() {
+				return
+			}
+			p := r.round.Current
+			if !r.members[p].controlledByBot() {
+				return // the human came back in the meantime
+			}
+			r.playFor(p)
+			r.afterChange()
+		})
+	} else {
+		if r.armedSeq != r.turnSeq { // a new turn: the full time
+			r.armedSeq, r.turnLeftD, r.turnDeadline = r.turnSeq, r.turnLimitD, time.Time{}
+		}
+		if r.turnDeadline.IsZero() {
+			r.turnDeadline = time.Now().Add(r.turnLeftD)
+			r.timerGen++
+			gen := r.timerGen
+			r.after(r.turnLeftD, func() { r.autoPlay(gen) })
+		}
+	}
+	// A bot may catch a human who forgot to call ENO, if the human is slow to do it first.
+	if vul := rd.Vulnerable; vul != -1 {
+		for seat, m := range r.members {
+			if seat != vul && !rd.Out(seat) && m.controlledByBot() && bots.ShouldCatch(r.rng) {
+				catcher := seat
+				r.after(catchDelayMin+time.Duration(r.rng.Int63n(int64(catchJitter))), func() {
+					if r.version != v || r.closed {
+						return
+					}
+					if err := r.catchEno(catcher); err == nil {
+						r.afterChange()
+					}
+				})
+				break
+			}
+		}
+	}
+}
+
+// ---------- output ----------
+
+func (r *Room) broadcastEvent(text string) {
+	ev := protocol.Event{Type: "event", Text: text}
+	for _, m := range r.members {
+		if m.client != nil {
+			m.client.Send(ev)
+		}
+	}
+}
+
+func (r *Room) broadcastRoom() {
+	msg := protocol.Room{Type: "room", Code: r.code, Started: r.started && !r.gameOver()}
+	for _, m := range r.members {
+		msg.Members = append(msg.Members, protocol.Member{
+			ID: m.id, Name: m.name, Bot: m.bot, Host: m.id == r.hostID, Connected: m.bot || m.client != nil,
+		})
+	}
+	for _, m := range r.members {
+		if m.client != nil {
+			m.client.Send(msg)
+		}
+	}
+}
+
+func (r *Room) broadcastStates() {
+	for _, m := range r.members {
+		r.sendState(m)
+	}
+}
+
+func (r *Room) sendState(m *member) {
+	if m.client == nil || !r.started || r.round == nil {
+		return
+	}
+	m.client.Send(r.viewFor(r.seatOf(m)))
+}
+
+func (r *Room) viewFor(seat int) protocol.State {
+	rd := r.round
+	st := protocol.State{
+		Type: "state", You: seat, Top: protocol.CardOf(rd.Top()), Color: rd.Color.String(),
+		Dir: rd.Dir, Current: rd.Current, DrawCount: len(rd.DrawPile), Pending: rd.Pending, Catchable: rd.Vulnerable,
+		Hand: make([]protocol.Card, 0, len(rd.Hands[seat])), Playable: []int{},
+		Finished: append([]int{}, rd.Finished...), Ranking: []int{},
+		TurnLimit: int(r.turnLimitD / time.Second), Seq: r.version,
+	}
+	for _, c := range rd.Hands[seat] {
+		st.Hand = append(st.Hand, protocol.CardOf(c))
+	}
+	switch rd.Phase {
+	case game.PhaseStartColor:
+		st.Phase = "start_color"
+	case game.PhaseDrawn:
+		st.Phase = "drawn"
+	case game.PhaseOver:
+		st.Phase = "game_over"
+		st.Ranking = append(st.Ranking, rd.Ranking...)
+	default:
+		st.Phase = "play"
+	}
+	if rd.Phase != game.PhaseOver {
+		var d time.Duration
+		if !r.turnDeadline.IsZero() {
+			d = time.Until(r.turnDeadline)
+		} else if len(r.waiting) > 0 && !r.members[rd.Current].controlledByBot() {
+			// the clock has not started: show what it will start from
+			d = r.turnLimitD
+			if r.armedSeq == r.turnSeq {
+				d = r.turnLeftD
+			}
+		}
+		if left := int(math.Ceil(d.Seconds())); left > 0 {
+			st.TurnLeft = left
+		}
+	}
+	if seat == rd.Current && !rd.Out(seat) {
+		switch rd.Phase {
+		case game.PhasePlay:
+			st.Playable = append(st.Playable, rd.PlayableIdx(seat)...)
+		case game.PhaseDrawn:
+			st.Playable = append(st.Playable, rd.PlayableIdx(seat)...)
+		}
+	}
+	place := map[int]int{}
+	order := rd.Finished
+	if rd.Phase == game.PhaseOver {
+		order = rd.Ranking
+	}
+	for i, s := range order {
+		place[s] = i + 1
+	}
+	for i, m := range r.members {
+		st.Players = append(st.Players, protocol.Player{
+			Seat: i, ID: m.id, Name: m.name, Cards: len(rd.Hands[i]), Place: place[i],
+			Bot: m.bot, Connected: m.bot || m.client != nil,
+		})
+	}
+	return st
+}
