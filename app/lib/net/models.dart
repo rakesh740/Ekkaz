@@ -13,6 +13,9 @@ class UnoCard {
   );
 
   bool get isWild => kind == 'wild' || kind == 'wild4';
+
+  /// Looks the same (two cards of a deck often do).
+  bool sameAs(UnoCard o) => color == o.color && kind == o.kind && num == o.num;
 }
 
 class Member {
@@ -66,6 +69,16 @@ class Player {
   );
 
   bool get finished => place > 0;
+
+  Player copyWith({int? cards, int? place}) => Player(
+    seat,
+    id,
+    name,
+    cards ?? this.cards,
+    place ?? this.place,
+    bot,
+    connected,
+  );
 }
 
 /// The player's private view of the table.
@@ -83,6 +96,7 @@ class GameState {
   final UnoCard top;
   final String color;
   final int seq; // echoed back when its animations are done
+  final List<List<UnoCard>> hands; // everyone's, only once the game is over
 
   const GameState({
     required this.phase,
@@ -102,6 +116,7 @@ class GameState {
     required this.top,
     required this.color,
     this.seq = 0,
+    this.hands = const [],
   });
 
   factory GameState.fromJson(Map<String, dynamic> j) => GameState(
@@ -113,7 +128,7 @@ class GameState {
     pending: j['pending'] ?? 0,
     catchable: j['catchable'],
     turnLeft: j['turnLeft'] ?? 0,
-    turnLimit: j['turnLimit'] ?? 45,
+    turnLimit: j['turnLimit'] ?? 30,
     hand: [for (final c in j['hand'] as List) UnoCard.fromJson(c)],
     playable: [for (final i in j['playable'] as List) i as int],
     players: [for (final p in j['players'] as List) Player.fromJson(p)],
@@ -122,6 +137,44 @@ class GameState {
     top: UnoCard.fromJson(j['top']),
     color: j['color'],
     seq: j['seq'] ?? 0,
+    hands: [
+      for (final h in (j['hands'] ?? []) as List)
+        [for (final c in h as List) UnoCard.fromJson(c)],
+    ],
+  );
+
+  /// For showing a state a piece at a time while it is being animated.
+  GameState copyWith({
+    String? phase,
+    int? current,
+    int? dir,
+    int? pending,
+    int? catchable,
+    int? turnLeft,
+    List<UnoCard>? hand,
+    List<int>? playable,
+    List<Player>? players,
+    UnoCard? top,
+    String? color,
+  }) => GameState(
+    phase: phase ?? this.phase,
+    you: you,
+    current: current ?? this.current,
+    dir: dir ?? this.dir,
+    drawCount: drawCount,
+    pending: pending ?? this.pending,
+    catchable: catchable ?? this.catchable,
+    turnLeft: turnLeft ?? this.turnLeft,
+    turnLimit: turnLimit,
+    hand: hand ?? this.hand,
+    playable: playable ?? this.playable,
+    players: players ?? this.players,
+    finished: finished,
+    ranking: ranking,
+    top: top ?? this.top,
+    color: color ?? this.color,
+    seq: seq,
+    hands: hands,
   );
 
   bool get myTurn => current == you;

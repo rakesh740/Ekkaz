@@ -11,6 +11,7 @@ class Avatar extends StatelessWidget {
   final Color color, border;
   final double borderWidth;
   final List<BoxShadow> shadows;
+  final Alignment face; // raised where a name plate covers the bottom
   const Avatar({
     super.key,
     required this.pl,
@@ -19,13 +20,14 @@ class Avatar extends StatelessWidget {
     required this.border,
     required this.borderWidth,
     this.shadows = const [],
+    this.face = Alignment.center,
   });
 
   @override
   Widget build(BuildContext context) => Container(
     width: size,
     height: size,
-    alignment: Alignment.center,
+    alignment: face,
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(size * .18),
       gradient: LinearGradient(

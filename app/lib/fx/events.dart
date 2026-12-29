@@ -4,13 +4,15 @@ import '../net/models.dart';
 enum FxType {
   shuffle, // the deck is shuffled
   deal, // a new round: everyone gets their cards
+  flip, // the first discard is turned over
   play, // [seat] put [card] on the pile
-  draw, // [seat] took [n] cards; [stacked] if they owed them
-  turn, // the turn went from [seat] to [to]
+  draw, // [seat] took [n] cards; [isPenalty] if they had to
+  turn, // the turn went from [seat] (-1: nobody yet) to [to]
   skip, // [seat] lost their turn
   reverse, // the direction of play flipped
   color, // a wild: [color] was chosen
-  penalty, // [seat] now owes [n] cards
+  ring, // the colour or direction on the table changes now
+  penalty, // [seat] now owes [n] cards: only the badge says so
   lastCard, // [seat] called ENO
   caught, // [seat] was caught without calling
   finished, // [seat] played their last card
@@ -21,7 +23,7 @@ class FxEvent {
   final int seat, to, n;
   final UnoCard? card;
   final String color; // of the card, or the one chosen for a wild
-  final bool stacked;
+  final bool isPenalty;
   const FxEvent(
     this.type, {
     this.seat = 0,
@@ -29,20 +31,33 @@ class FxEvent {
     this.n = 0,
     this.card,
     this.color = 'none',
-    this.stacked = false,
+    this.isPenalty = false,
   });
 
   @override
   String toString() =>
       '${type.name}(seat: $seat, to: $to, n: $n, color: $color'
-      '${stacked ? ', stacked' : ''})';
+      '${isPenalty ? ', penalty' : ''})';
 }
 
-/// Everyone holds seven cards and nobody is out: the round was just dealt.
-bool isFreshDeal(GameState g) =>
-    !g.over && g.players.every((p) => p.cards == 7 && !p.finished);
+/// The round was just dealt: seven cards each and nobody out. A first discard of
+/// +2 has already made the first player take two more.
+bool isFreshDeal(GameState g) {
+  if (g.over || g.players.any((p) => p.finished)) return false;
+  final extra = g.players.where((p) => p.cards != 7).toList();
+  return extra.isEmpty ||
+      (g.top.kind == 'draw2' && extra.length == 1 && extra.first.cards == 9);
+}
 
-const _deal = [FxEvent(FxType.shuffle), FxEvent(FxType.deal)];
+List<FxEvent> _deal(GameState g) => [
+  const FxEvent(FxType.shuffle),
+  const FxEvent(FxType.deal),
+  const FxEvent(FxType.flip),
+  for (final p in g.players)
+    if (p.cards > 7)
+      FxEvent(FxType.draw, seat: p.seat, n: p.cards - 7, isPenalty: true),
+  FxEvent(FxType.turn, seat: -1, to: g.current),
+];
 
 /// The next seat still in the game after [from], going the way [g] goes.
 int _after(GameState g, int from) {
@@ -54,15 +69,19 @@ int _after(GameState g, int from) {
   return from;
 }
 
-/// What happened between [prev] and [next], in the order to show it. The server
-/// only sends states, so everything is read from the difference.
+/// What happened between [prev] and [next], in the order to show it: the card
+/// lands, its effect, the wheel, the new ring, "ENO!", and last the turn. The
+/// server only sends states, so everything is read from the difference.
 List<FxEvent> eventsBetween(GameState? prev, GameState next) {
-  if (prev == null || prev.over) return isFreshDeal(next) ? _deal : const [];
+  if (prev == null || prev.over) {
+    return isFreshDeal(next) ? _deal(next) : const [];
+  }
   final n = next.players.length;
   if (prev.players.length != n) return const [];
 
   final out = <FxEvent>[];
   int gained(int s) => next.players[s].cards - prev.players[s].cards;
+  FxEvent ring() => FxEvent(FxType.ring, color: next.color);
 
   // the draw pile suddenly refilled: the discards were shuffled back in
   if (next.drawCount > prev.drawCount + 5) {
@@ -76,17 +95,11 @@ List<FxEvent> eventsBetween(GameState? prev, GameState next) {
     final card = next.top;
     final color = card.isWild ? next.color : card.color;
     out.add(FxEvent(FxType.play, seat: actor, card: card, color: color));
-    if (next.players[actor].cards == 1 && next.catchable != actor) {
-      out.add(FxEvent(FxType.lastCard, seat: actor, color: color));
-    }
     switch (card.kind) {
       case 'skip':
         out.add(FxEvent(FxType.skip, seat: _after(next, actor), color: color));
       case 'reverse':
         out.add(FxEvent(FxType.reverse, seat: actor, color: color));
-      case 'wild':
-      case 'wild4':
-        out.add(FxEvent(FxType.color, seat: actor, color: color));
     }
     if ((card.kind == 'draw2' || card.kind == 'wild4') && !next.over) {
       out.add(
@@ -98,17 +111,28 @@ List<FxEvent> eventsBetween(GameState? prev, GameState next) {
         ),
       );
     }
+    if (card.isWild) {
+      out.add(FxEvent(FxType.color, seat: actor, color: color));
+    }
+    out.add(ring());
+    if (next.players[actor].cards == 1 && next.catchable != actor) {
+      out.add(FxEvent(FxType.lastCard, seat: actor, color: color));
+    }
   }
 
   // the first card was a wild and its colour has just been picked
   if (prev.phase == 'start_color' && next.phase != 'start_color') {
-    out.add(FxEvent(FxType.color, seat: actor, color: next.color));
+    out
+      ..add(FxEvent(FxType.color, seat: actor, color: next.color))
+      ..add(ring());
   }
 
   // a late call: nothing moved, but they can no longer be caught
   final open = prev.catchable;
+  var caught = -1;
   if (open != -1 && next.catchable != open) {
     if (gained(open) == 2 && open != actor) {
+      caught = open;
       out.add(FxEvent(FxType.caught, seat: open));
     } else if (next.catchable == -1 &&
         next.current == prev.current &&
@@ -126,7 +150,7 @@ List<FxEvent> eventsBetween(GameState? prev, GameState next) {
           FxType.draw,
           seat: s,
           n: d,
-          stacked: s == actor && prev.pending > 0,
+          isPenalty: s == caught || (s == actor && prev.pending > 0),
         ),
       );
     }

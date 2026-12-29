@@ -82,6 +82,9 @@ class TableLayout {
   static const centerX = 350.0, centerY = 180.0;
   static const tableCenter = Offset(centerX, centerY);
 
+  /// The "+4" owed, beside the discard pile.
+  static const badge = Offset(420, 140);
+
   final Size screen;
   final EdgeInsets safe;
   const TableLayout(this.screen, this.safe);
@@ -100,7 +103,7 @@ class TableLayout {
   List<Offset> quad(List<Offset> q, Anchor a) => [for (final p in q) map(p, a)];
 
   // ---- my own seat and the UNO button, both in the bottom bar ----
-  double get avatar => 71 * k;
+  double get avatar => 71 * .7 * k; // 30% under the first design
   double get myLeft => 36 * k;
   double get mySeatW => avatar + 16;
   double get unoSize => math.min(94 * k, barH - 8);

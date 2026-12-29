@@ -22,8 +22,9 @@ class Fx {
   final sprites = ValueNotifier<List<Widget>>(const []);
   late final Particles particles;
 
-  /// 0..1: how far the table is tipped toward the viewer.
+  /// 0..1: how far the view has pushed in toward [cameraAt].
   final camera = ValueNotifier<double>(0);
+  Offset cameraAt = Offset.zero;
 
   final layerKey = GlobalKey();
   final _keys = <String, GlobalKey>{};
@@ -72,8 +73,9 @@ class Fx {
     );
     sprites.value = [...sprites.value, sprite];
     try {
+      // slowed-down animations (to watch them) must not count as stalled
       await c.forward().orCancel.timeout(
-        c.duration! * 2 + const Duration(seconds: 1),
+        c.duration! * (2 * timeDilation) + const Duration(seconds: 1),
       );
     } on TickerCanceled {
       failed = true;

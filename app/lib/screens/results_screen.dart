@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -6,6 +8,8 @@ import '../fx/fx.dart';
 import '../net/client.dart';
 import '../net/models.dart';
 import '../theme.dart';
+import '../widgets/avatar.dart';
+import '../widgets/uno_card_view.dart';
 
 /// Seat colors, same order as the lobby and the table.
 const _seatColors = ['red', 'green', 'yellow', 'blue', 'red', 'green'];
@@ -17,369 +21,354 @@ String ordinal(int n) => switch (n) {
   _ => '${n}th',
 };
 
-/// Shown when the game is over: 1st, 2nd and 3rd on a podium, everyone else listed below.
+/// Shown over the blurred table when the game is over: the remaining hands turn
+/// face up, the medals go out, then the banner and "Play again".
 class ResultsScreen extends StatefulWidget {
   final GameClient client;
-  const ResultsScreen({super.key, required this.client});
+
+  /// Set from the debug panel, to look at the results without ending a game.
+  final GameState? preview;
+  final VoidCallback? onClose;
+  const ResultsScreen({
+    super.key,
+    required this.client,
+    this.preview,
+    this.onClose,
+  });
 
   @override
   State<ResultsScreen> createState() => _ResultsScreenState();
 }
 
+/// The part of t that runs from [a] to [b], as 0..1.
+double _part(double t, double a, double b) =>
+    ((t - a) / (b - a)).clamp(0.0, 1.0);
+
 class _ResultsScreenState extends State<ResultsScreen>
     with TickerProviderStateMixin {
   late final Fx _fx = Fx(this);
-  bool _started = false;
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 3),
+  );
+  bool _started = false, _burst = false;
 
-  GameClient get client => widget.client;
+  /// When in the run the banner lands.
+  static const _bannerAt = .72;
+
+  static final _dark = buildTheme(Brightness.dark);
+
+  GameState get g => widget.preview ?? widget.client.game!;
+
+  /// The first two win (with two players, only the first): the game ends there.
+  bool get _won {
+    final place = g.ranking.indexOf(g.you) + 1;
+    return place >= 1 && place <= math.min(2, g.players.length - 1);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _fx.speed = MediaQuery.disableAnimationsOf(context) ? 0 : client.fxSpeed;
-    if (!_started) {
-      _started = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _celebrate());
+    _fx.speed = MediaQuery.disableAnimationsOf(context)
+        ? 0
+        : widget.client.fxSpeed;
+    if (_started) return;
+    _started = true;
+    if (_fx.off) {
+      _c.value = 1;
+      return;
     }
+    _c
+      ..duration = Duration(milliseconds: (3000 / _fx.speed).round())
+      ..addListener(_celebrate)
+      ..forward();
+  }
+
+  /// Coins into the banner and confetti, for a win.
+  void _celebrate() {
+    if (_burst || _c.value < _bannerAt || !_won) return;
+    _burst = true;
+    final at = _fx.rect('title')?.center;
+    if (at == null) return;
+    _fx.confetti(at);
+    _fx.coins(Offset(at.dx, -20), at);
   }
 
   @override
   void dispose() {
+    _c.dispose();
     _fx.dispose();
     super.dispose();
   }
 
-  /// The banner, the medals to their winners, then coins into the title.
-  Future<void> _celebrate() async {
-    if (!mounted || _fx.off) return;
-    final title = _fx.rect('title');
-    final g = client.game;
-    if (title == null || g == null) return;
-    final top = Offset(title.center.dx, 0);
-    final won = g.ranking.take(2).contains(g.you);
-    await _fx.banner(won ? 'WIN!' : 'GAME OVER', title.center);
-    for (var place = 1; place <= 3; place++) {
-      if (!mounted) return;
-      final to = _fx.rect('medal$place')?.center;
-      if (to != null) await _fx.medal(place, top, to);
-      if (to != null && !_fx.off) {
-        _fx.particles.burst(to, gold, count: 18, speed: 150);
-      }
-    }
-    if (mounted) await _fx.coins(Offset(title.center.dx, -20), title.center);
+  @override
+  Widget build(BuildContext context) {
+    final ranked = [for (final seat in g.ranking) g.players[seat]];
+    final myPlace = ranked.indexWhere((pl) => pl.seat == g.you) + 1;
+
+    final board = SizedBox(
+      width: 700,
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          final t = _c.value;
+          final banner = _part(t, _bannerAt, _bannerAt + .1);
+          final buttons = _part(t, .86, 1);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                height: 74,
+                child: Center(
+                  child: Opacity(
+                    key: _fx.key('title'),
+                    opacity: banner > 0 ? 1 : 0,
+                    child: Transform.scale(
+                      scale: banner > 0 ? slam(banner, 300) : 1,
+                      child: _Banner(
+                        _won ? 'WIN!' : '${ordinal(myPlace)} place',
+                        won: _won,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < ranked.length; i++)
+                    Expanded(
+                      child: _Placed(
+                        place: i + 1,
+                        pl: ranked[i],
+                        you: ranked[i].seat == g.you,
+                        cards: ranked[i].seat < g.hands.length
+                            ? g.hands[ranked[i].seat]
+                            : const [],
+                        width: 700 / ranked.length - 8,
+                        // hands turn over first, then the medals, 1st first
+                        flip: _part(t, .04 + i * .02, .3 + i * .02),
+                        medal: _part(t, .34 + i * .08, .46 + i * .08),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              IgnorePointer(
+                ignoring: buttons < 1,
+                // the dark theme's buttons: these sit on a dark scrim
+                child: Opacity(
+                  opacity: buttons,
+                  child: Theme(data: _dark, child: _buttons()),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(color: Color(0x99000000)),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Center(
+                child: FittedBox(fit: BoxFit.scaleDown, child: board),
+              ),
+            ),
+          ),
+          FxLayer(_fx),
+        ],
+      ),
+    );
+  }
+
+  Widget _buttons() => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      SizedBox(
+        width: 170,
+        child: Pill(
+          widget.onClose == null ? 'Leave' : 'Close',
+          primary: false,
+          height: 46,
+          onTap: widget.onClose ?? widget.client.leave,
+        ),
+      ),
+      const SizedBox(width: 14),
+      SizedBox(
+        width: 230,
+        child: widget.client.isHost
+            ? Pill('Play again', height: 46, onTap: widget.client.start)
+            : Text(
+                'Waiting for the host…',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.dmSans(color: Colors.white70),
+              ),
+      ),
+    ],
+  );
+}
+
+/// "WIN!" on gold, or the place on a dark band.
+class _Banner extends StatelessWidget {
+  final String text;
+  final bool won;
+  const _Banner(this.text, {required this.won});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 10),
+    decoration: BoxDecoration(
+      color: won ? gold : const Color(0xFF2B2420),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: Colors.white, width: 3),
+      boxShadow: const [BoxShadow(blurRadius: 16, color: Colors.black54)],
+    ),
+    child: fxText(
+      text,
+      38,
+      won ? const Color(0xFF8A3B00) : Colors.white,
+      edge: won ? Colors.white : Colors.black,
+    ),
+  );
+}
+
+/// One column of the results: medal, avatar, name and the cards left over.
+class _Placed extends StatelessWidget {
+  final int place;
+  final Player pl;
+  final bool you;
+  final List<UnoCard> cards;
+  final double width, flip, medal;
+  const _Placed({
+    required this.place,
+    required this.pl,
+    required this.you,
+    required this.cards,
+    required this.width,
+    required this.flip,
+    required this.medal,
+  });
+
+  static const _cardW = 32.0;
+
+  Widget _medal() {
+    final colors = switch (place) {
+      1 => const [Color(0xFFFFE9A0), Color(0xFFB8860B)],
+      2 => const [Color(0xFFF2F4F7), Color(0xFF80868E)],
+      3 => const [Color(0xFFE9B98A), Color(0xFF8A5526)],
+      4 => const [Color(0xFFA9A49C), Color(0xFF4F4A44)],
+      _ => const [Color(0x00000000), Color(0x00000000)],
+    };
+    return Container(
+      width: 46,
+      height: 46,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: colors,
+        ),
+        border: place <= 4 ? Border.all(color: Colors.white, width: 2.5) : null,
+      ),
+      child: fxText(ordinal(place), 15, Colors.white, edge: Colors.black54),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final g = client.game!;
-    final ranked = [for (final seat in g.ranking) g.players[seat]];
-    final myPlace = ranked.indexWhere((pl) => pl.seat == g.you) + 1;
-    final top = ranked.take(3).toList();
-    final rest = ranked.skip(3).toList();
-    final youWon = myPlace >= 1 && myPlace <= 2;
+    final color = p.unoColor(_seatColors[pl.seat % _seatColors.length]);
+    final n = cards.length;
+    final step = n <= 1 ? 0.0 : math.min(19.0, (width - _cardW) / (n - 1));
+    final share = (1 - 2 * flip).abs();
 
-    final standing = <Widget>[
-      Text(
-        youWon ? 'You won!' : 'Game over',
-        key: _fx.key('title'),
-        textAlign: TextAlign.center,
-        style: displayStyle(context, size: 40),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        myPlace == 0
-            ? ''
-            : youWon
-            ? 'You finished ${ordinal(myPlace)}'
-            : 'You ended ${ordinal(myPlace)}',
-        textAlign: TextAlign.center,
-        style: GoogleFonts.dmSans(
-          fontSize: 16,
-          color: p.fg.withValues(alpha: .65),
-        ),
-      ),
-      const SizedBox(height: 10),
-      _Podium(top: top, you: g.you, fx: _fx),
-    ];
-    final others = <Widget>[
-      if (rest.isNotEmpty)
-        Expanded(
-          child: ListView.separated(
-            itemCount: rest.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 8),
-            itemBuilder: (_, i) =>
-                _RestRow(place: i + 4, pl: rest[i], you: rest[i].seat == g.you),
-          ),
-        )
-      else
-        const Spacer(),
-      const SizedBox(height: 12),
-      if (client.isHost)
-        Pill('Play again', height: 46, onTap: client.start)
-      else
-        Padding(
-          padding: const EdgeInsets.all(14),
-          child: Text(
-            'Waiting for the host…',
-            textAlign: TextAlign.center,
-            style: GoogleFonts.dmSans(color: p.fg.withValues(alpha: .55)),
-          ),
-        ),
-      const SizedBox(height: 10),
-      Pill('Leave', primary: false, height: 46, onTap: client.leave),
-    ];
-
-    final screen = Scaffold(
-      body: Ground(
-        child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 860),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
-                child: LayoutBuilder(
-                  builder: (context, box) => box.maxWidth > box.maxHeight
-                      ? Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: standing,
-                              ),
-                            ),
-                            const SizedBox(width: 28),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: others,
-                              ),
-                            ),
-                          ],
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const SizedBox(height: 24),
-                            ...standing,
-                            const SizedBox(height: 20),
-                            ...others,
-                          ],
-                        ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Stack(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        screen,
-        Positioned.fill(child: FxLayer(_fx)),
+        Opacity(
+          opacity: medal > 0 ? 1 : 0,
+          child: Transform.scale(
+            scale: medal > 0 ? slam(medal, 300) : 1,
+            child: _medal(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Avatar(
+          pl: pl,
+          size: 54,
+          color: color,
+          border: you ? p.youBorder : Colors.white,
+          borderWidth: you ? 3.5 : 2.5,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          you ? '${pl.name} (you)' : pl.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.dmSans(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: Colors.white,
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: n == 0 ? width : _cardW + (n - 1) * step,
+          height: _cardW * 1.5,
+          child: n == 0
+              ? Text(
+                  'No cards left',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.dmSans(
+                    fontSize: 12,
+                    color: Colors.white70,
+                  ),
+                )
+              : Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    for (var i = 0; i < n; i++)
+                      Positioned(
+                        left: i * step,
+                        // narrowed by clipping, not scaling, as it turns
+                        child: ClipRect(
+                          clipper: _Middle(share),
+                          clipBehavior: flip == 1 ? Clip.none : Clip.hardEdge,
+                          child: flip < .5
+                              ? const UnoCardView(back: true, width: _cardW)
+                              : UnoCardView(card: cards[i], width: _cardW),
+                        ),
+                      ),
+                  ],
+                ),
+        ),
       ],
     );
   }
 }
 
-/// 1st in the middle (tallest), 2nd on the left, 3rd on the right.
-class _Podium extends StatelessWidget {
-  final List<Player> top;
-  final int you;
-  final Fx fx;
-  const _Podium({required this.top, required this.you, required this.fx});
+/// The middle [share] of a card's width, as it turns over.
+class _Middle extends CustomClipper<Rect> {
+  final double share;
+  const _Middle(this.share);
 
   @override
-  Widget build(BuildContext context) {
-    // visual order: 2nd, 1st, 3rd
-    final slots = <(int, Player?)>[
-      (2, top.length > 1 ? top[1] : null),
-      (1, top.isNotEmpty ? top[0] : null),
-      (3, top.length > 2 ? top[2] : null),
-    ];
-    return SizedBox(
-      height: 190,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          for (final (place, pl) in slots)
-            Expanded(
-              child: pl == null
-                  ? const SizedBox()
-                  : _PodiumStep(
-                      place: place,
-                      pl: pl,
-                      you: pl.seat == you,
-                      medalKey: fx.key('medal$place'),
-                    ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PodiumStep extends StatelessWidget {
-  final int place;
-  final Player pl;
-  final bool you;
-  final Key medalKey; // where the medal flies to
-  const _PodiumStep({
-    required this.place,
-    required this.pl,
-    required this.you,
-    required this.medalKey,
-  });
+  Rect getClip(Size size) => Rect.fromCenter(
+    center: size.center(Offset.zero),
+    width: size.width * share,
+    height: size.height,
+  );
 
   @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
-    final height = switch (place) {
-      1 => 70.0,
-      2 => 52.0,
-      _ => 38.0,
-    };
-    final medal = switch (place) {
-      1 => const Color(0xFFE6B52A), // gold
-      2 => const Color(0xFFA9ADB3), // silver
-      _ => const Color(0xFFB87942), // bronze
-    };
-    final color = p.unoColor(_seatColors[pl.seat % _seatColors.length]);
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 5),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          if (place == 1)
-            Icon(Icons.emoji_events_rounded, color: medal, size: 30),
-          const SizedBox(height: 4),
-          Container(
-            key: medalKey,
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: color,
-              border: Border.all(color: medal, width: 3.5),
-              boxShadow: liftShadow(p, small: true),
-            ),
-            alignment: Alignment.center,
-            child: pl.bot
-                ? const Icon(
-                    Icons.smart_toy_rounded,
-                    size: 28,
-                    color: Colors.white,
-                  )
-                : Text(
-                    pl.name.isEmpty ? '?' : pl.name[0].toUpperCase(),
-                    style: GoogleFonts.dmSans(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 24,
-                    ),
-                  ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            you ? '${pl.name} (you)' : pl.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.dmSans(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: p.fg,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Container(
-            height: height,
-            alignment: Alignment.topCenter,
-            padding: const EdgeInsets.only(top: 10),
-            decoration: BoxDecoration(
-              color: you ? p.youFill : p.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(16),
-              ),
-              border: Border.all(
-                color: you ? p.youBorder : p.fg.withValues(alpha: .07),
-                width: you ? 2 : 1,
-              ),
-              boxShadow: liftShadow(p, small: true),
-            ),
-            child: Text(
-              '$place',
-              style: GoogleFonts.instrumentSerif(
-                fontSize: 44,
-                height: 1,
-                color: medal,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RestRow extends StatelessWidget {
-  final int place;
-  final Player pl;
-  final bool you;
-  const _RestRow({required this.place, required this.pl, required this.you});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
-    final color = p.unoColor(_seatColors[pl.seat % _seatColors.length]);
-    return Panel(
-      color: you ? p.youFill : p.surface,
-      borderColor: you ? p.youBorder : null,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 34,
-            child: Text(
-              '$place',
-              style: GoogleFonts.instrumentSerif(
-                fontSize: 26,
-                height: 1,
-                color: p.fg.withValues(alpha: .6),
-              ),
-            ),
-          ),
-          CircleAvatar(
-            radius: 16,
-            backgroundColor: color,
-            child: pl.bot
-                ? const Icon(
-                    Icons.smart_toy_rounded,
-                    size: 18,
-                    color: Colors.white,
-                  )
-                : Text(
-                    pl.name.isEmpty ? '?' : pl.name[0].toUpperCase(),
-                    style: GoogleFonts.dmSans(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              you ? '${pl.name} (you)' : pl.name,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.dmSans(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  bool shouldReclip(_Middle old) => old.share != share;
 }

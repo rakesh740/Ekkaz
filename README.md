@@ -34,7 +34,7 @@ Server address (tap the gear icon on the home screen):
 3. The host taps **Start game** (2–6 players).
 4. Play all your cards to get out. The first **two** players out win (with 2 players, the first out wins).
    Everyone else is ranked by fewest cards left. The results screen shows a 1st/2nd/3rd podium and the rest below.
-5. You have **45 seconds** per turn. If the timer runs out the server plays a move for you.
+5. You have **30 seconds** per turn. If the timer runs out the server plays a move for you.
 
 See every screen (with fake data, no server needed): `cd app && flutter run -t lib/gallery_main.dart`.
 Saved screenshots are in `screenshots/`.

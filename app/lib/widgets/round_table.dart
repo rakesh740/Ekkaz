@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../fx/director.dart';
-import '../fx/events.dart';
+import '../fx/effects.dart' show medalBadge;
 import '../net/client.dart';
 import '../net/models.dart';
 import '../theme.dart';
@@ -37,15 +37,6 @@ class RoundTable extends StatefulWidget {
 
   @override
   State<RoundTable> createState() => _RoundTableState();
-}
-
-/// A card under the top of the discard pile, with the tilt it was dropped with.
-class _Played {
-  final int id;
-  final UnoCard card;
-  final double angle;
-  final Offset shift; // design px
-  const _Played(this.id, this.card, this.angle, this.shift);
 }
 
 // Card quads in design coordinates (TL TR BR BL).
@@ -88,19 +79,6 @@ Size _cardSize(List<Offset> q) {
 }
 
 class _RoundTableState extends State<RoundTable> {
-  late final List<_Played> _pile = [_land(g.top, 0)]; // newest last
-  int _landed = 1;
-
-  /// The card on top plus up to seven earlier ones.
-  static const _pileMax = 8;
-
-  _Played _land(UnoCard c, double turn) {
-    final n = _landed++;
-    double r(int k) =>
-        ((n * k) % 97) / 97 - .5; // stable pseudo-random in -.5..+.5
-    return _Played(n, c, turn + r(41) * .5, Offset(r(53) * 12, r(29) * 10));
-  }
-
   GameState get g => widget.g;
   TableLayout get t => widget.layout;
 
@@ -119,25 +97,6 @@ class _RoundTableState extends State<RoundTable> {
   };
 
   @override
-  void didUpdateWidget(covariant RoundTable old) {
-    super.didUpdateWidget(old);
-    final prev = old.g;
-    // the draw pile suddenly refilled: the discards were shuffled back in
-    final reshuffled = g.drawCount > prev.drawCount + 5;
-    if (prev.phase == 'game_over' || reshuffled) _pile.clear();
-    final top = g.top, pt = prev.top;
-    // a card like the one under it still has to land
-    if (_pile.isEmpty ||
-        top.color != pt.color ||
-        top.kind != pt.kind ||
-        top.num != pt.num ||
-        eventsBetween(prev, g).any((e) => e.type == FxType.play)) {
-      _pile.add(_land(top, widget.director.landAngle));
-      if (_pile.length > _pileMax) _pile.removeAt(0);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final k = t.k;
@@ -146,30 +105,31 @@ class _RoundTableState extends State<RoundTable> {
     final seats = _seats;
     final avatars = _avatars;
     final center = t.map(TableLayout.tableCenter, Anchor.center);
+    final d = widget.director;
 
     return Stack(
       clipBehavior: Clip.none,
       children: [
         Positioned.fill(child: TableBackground(dark: p.dark)),
-        Positioned(
-          left: center.dx - 130 * k,
-          top: center.dy - 130 * k,
-          width: 260 * k,
-          height: 260 * k,
-          child: Opacity(
-            opacity: .85,
-            child: RepaintBoundary(
-              child: _DirRing(clockwise: g.dir == 1, color: inPlay),
+        if (d.showDiscard && !g.over)
+          Positioned(
+            left: center.dx - 130 * k,
+            top: center.dy - 130 * k,
+            width: 260 * k,
+            height: 260 * k,
+            child: Opacity(
+              opacity: .85,
+              child: RepaintBoundary(
+                child: _DirRing(clockwise: g.dir == 1, color: inPlay),
+              ),
             ),
           ),
-        ),
         Positioned.fill(
           child: _Discard(
             layout: t,
             g: g,
-            pile: _pile,
-            flying: widget.director.flying,
-            fxKey: widget.director.fx.key('pile'),
+            pile: d.showDiscard ? d.pile : const [],
+            fxKey: d.fx.key('pile'),
           ),
         ),
         Positioned.fill(
@@ -177,7 +137,8 @@ class _RoundTableState extends State<RoundTable> {
             client: widget.client,
             g: g,
             layout: t,
-            fxKey: widget.director.fx.key('draw'),
+            visible: d.showDraw,
+            fxKey: d.fx.key('draw'),
           ),
         ),
         for (final e in seats.entries)
@@ -186,7 +147,7 @@ class _RoundTableState extends State<RoundTable> {
             child: _opponent(g.players[e.key], e.value),
           ),
         // a small white triangle beside whoever's turn it is, pointing at them
-        if (g.phase != 'game_over' && !g.players[g.current].finished)
+        if (g.current >= 0 && !g.over && !g.players[g.current].finished)
           () {
             final target = avatars[g.current]!;
             final mine = g.current == g.you;
@@ -222,7 +183,7 @@ class _RoundTableState extends State<RoundTable> {
     return OpponentSeat(
       spec: spec,
       t: t,
-      cards: pl.finished ? 0 : math.max(0, pl.cards - d.hidden(pl.seat)),
+      cards: pl.finished ? 0 : pl.cards,
       ringGap: _Seat.ringGap,
       fanKey: d.fx.key('fan${pl.seat}'),
       seat: _Seat(
@@ -233,10 +194,11 @@ class _RoundTableState extends State<RoundTable> {
         catchable: g.catchable == pl.seat,
         turnLeft: g.current == pl.seat ? g.turnLeft : 0,
         turnLimit: g.turnLimit,
-        seq: widget.client.stateSeq,
+        serial: d.turnSerial,
         paused: d.busy,
         called: d.calledLast.contains(pl.seat),
-        annoyed: d.annoyed.containsKey(pl.seat),
+        sulk: d.sulking[pl.seat],
+        speed: d.fx.speed,
         avatarKey: d.fx.key('avatar${pl.seat}'),
       ),
     );
@@ -249,14 +211,12 @@ class _RoundTableState extends State<RoundTable> {
 class _Discard extends StatelessWidget {
   final TableLayout layout;
   final GameState g;
-  final List<_Played> pile;
-  final int flying; // newest cards still in the air
+  final List<Landed> pile;
   final Key fxKey;
   const _Discard({
     required this.layout,
     required this.g,
     required this.pile,
-    required this.flying,
     required this.fxKey,
   });
 
@@ -267,7 +227,7 @@ class _Discard extends StatelessWidget {
     final q = layout.quad(_discardQuad, Anchor.center);
     final size = _cardSize(q);
 
-    Matrix4 scattered(_Played o, double drift) {
+    Matrix4 scattered(Landed o, double drift) {
       final c = Offset(size.width / 2, size.height / 2);
       return Matrix4.translationValues(
           o.shift.dx * k * drift,
@@ -280,8 +240,7 @@ class _Discard extends StatelessWidget {
         ..multiply(Matrix4.translationValues(-c.dx, -c.dy, 0));
     }
 
-    final badge = layout.map(const Offset(420, 140), Anchor.center);
-    final shown = pile.sublist(0, math.max(1, pile.length - flying));
+    final badge = layout.map(TableLayout.badge, Anchor.center);
     final at = _middle(q);
     return Stack(
       clipBehavior: Clip.none,
@@ -294,7 +253,7 @@ class _Discard extends StatelessWidget {
           height: size.height,
           child: SizedBox(key: fxKey),
         ),
-        for (final o in shown)
+        for (final o in pile)
           Positioned(
             key: ValueKey(o.id),
             left: 0,
@@ -303,7 +262,7 @@ class _Discard extends StatelessWidget {
             height: size.height,
             child: Transform(
               // the top card sits squarely on its spot, turned as it landed
-              transform: scattered(o, o == shown.last ? 0 : 1),
+              transform: scattered(o, o == pile.last ? 0 : 1),
               child: UnoCardView(card: o.card, width: size.width),
             ),
           ),
@@ -338,11 +297,13 @@ class _DrawPile extends StatelessWidget {
   final GameClient client;
   final GameState g;
   final TableLayout layout;
+  final bool visible; // not before the shuffled deck lands on it
   final Key fxKey;
   const _DrawPile({
     required this.client,
     required this.g,
     required this.layout,
+    required this.visible,
     required this.fxKey,
   });
 
@@ -365,7 +326,7 @@ class _DrawPile extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         // thickness: pale edges of the cards underneath
-        for (var i = 13; i >= 1; i--)
+        for (var i = visible ? 13 : 0; i >= 1; i--)
           _onQuad(
             [for (final c in q) c.translate(0, i * k)],
             size,
@@ -387,17 +348,18 @@ class _DrawPile extends StatelessWidget {
           height: size.height,
           child: SizedBox(key: fxKey),
         ),
-        _onQuad(
-          q,
-          size,
-          Semantics(
-            button: canDraw,
-            label: 'Draw pile',
-            excludeSemantics: true,
-            onTap: canDraw ? client.draw : null,
-            child: tappable(UnoCardView(back: true, width: size.width)),
+        if (visible)
+          _onQuad(
+            q,
+            size,
+            Semantics(
+              button: canDraw,
+              label: 'Draw pile',
+              excludeSemantics: true,
+              onTap: canDraw ? client.draw : null,
+              child: tappable(UnoCardView(back: true, width: size.width)),
+            ),
           ),
-        ),
         if (canDraw)
           Positioned(
             left: hint.dx - 18 * k,
@@ -636,13 +598,11 @@ class _DirRingPainter extends CustomPainter {
 
 /// My own seat, drawn at the left of the bottom bar.
 class MySeat extends StatelessWidget {
-  final GameClient client;
   final GameState g;
   final double size; // of the avatar
   final Director director;
   const MySeat({
     super.key,
-    required this.client,
     required this.g,
     required this.size,
     required this.director,
@@ -657,10 +617,11 @@ class MySeat extends StatelessWidget {
     catchable: g.catchable == g.you,
     turnLeft: g.current == g.you ? g.turnLeft : 0,
     turnLimit: g.turnLimit,
-    seq: client.stateSeq,
+    serial: director.turnSerial,
     paused: director.busy,
     called: director.calledLast.contains(g.you),
-    annoyed: director.annoyed.containsKey(g.you),
+    sulk: director.sulking[g.you],
+    speed: director.fx.speed,
     avatarKey: director.fx.key('avatar${g.you}'),
   );
 }
@@ -672,9 +633,11 @@ class _Seat extends StatelessWidget {
   final Player pl;
   final double size;
   final bool you, active, catchable;
-  final int turnLeft, turnLimit, seq;
+  final int turnLeft, turnLimit, serial;
   final bool paused; // animations playing: the clock is stopped
-  final bool called, annoyed;
+  final bool called;
+  final int? sulk; // skipped or penalised; a new number each time
+  final double speed; // of animations, 0 for none
   final Key avatarKey;
   const _Seat({
     required this.pl,
@@ -684,29 +647,16 @@ class _Seat extends StatelessWidget {
     required this.catchable,
     required this.turnLeft,
     required this.turnLimit,
-    required this.seq,
+    required this.serial,
     required this.paused,
     required this.called,
-    required this.annoyed,
+    required this.sulk,
+    required this.speed,
     required this.avatarKey,
   });
 
   /// Room around the avatar for the countdown ring.
   static const ringGap = 5.0;
-
-  /// The ring draining from yellow through orange to red.
-  Widget _countdown(Palette p, double v) => CustomPaint(
-    painter: _RingPainter(
-      fraction: v,
-      radius: size * .18 + ringGap,
-      color: v > .5
-          ? Color.lerp(_orange, Palette.lightYellow, (v - .5) * 2)!
-          : Color.lerp(Palette.cardRed, _orange, v * 2)!,
-      track: Colors.white.withValues(alpha: .35),
-    ),
-  );
-
-  static const _orange = Color(0xFFFF8A1F);
 
   Widget _sticker(Color color, Widget child) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
@@ -748,8 +698,9 @@ class _Seat extends StatelessWidget {
       ),
     );
 
+    final winner = pl.place == 1;
     return Opacity(
-      opacity: pl.finished ? .8 : 1,
+      opacity: pl.finished && !winner ? .8 : 1,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -759,18 +710,17 @@ class _Seat extends StatelessWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                // 45-second countdown, draining around whoever must act
+                // 30-second countdown, draining around whoever must act
                 if (turnLeft > 0 && active)
                   Positioned.fill(
                     child: RepaintBoundary(
-                      child: paused
-                          ? _countdown(p, turnLeft / turnLimit)
-                          : TweenAnimationBuilder<double>(
-                              key: ValueKey('turn-$seq'),
-                              tween: Tween(begin: turnLeft / turnLimit, end: 0),
-                              duration: Duration(seconds: turnLeft),
-                              builder: (_, v, _) => _countdown(p, v),
-                            ),
+                      child: _Countdown(
+                        left: turnLeft,
+                        limit: turnLimit,
+                        serial: serial,
+                        paused: paused,
+                        radius: size * .18 + ringGap,
+                      ),
                     ),
                   ),
                 // pops when the turn arrives
@@ -787,6 +737,7 @@ class _Seat extends StatelessWidget {
                     child: Avatar(
                       pl: pl,
                       size: size,
+                      face: you ? Alignment.center : const Alignment(0, -.85),
                       color: color,
                       border: pl.finished ? medal : ring,
                       borderWidth: active || pl.finished ? 3.5 : 2.5,
@@ -821,18 +772,6 @@ class _Seat extends StatelessWidget {
                           fontStyle: FontStyle.italic,
                           color: Color(0xFFB3150E),
                         ),
-                      ),
-                    ),
-                  ),
-                if (annoyed)
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    child: _sticker(
-                      Colors.white,
-                      const Text(
-                        '😤',
-                        style: TextStyle(fontSize: 14, height: 1.2),
                       ),
                     ),
                   ),
@@ -873,7 +812,23 @@ class _Seat extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (pl.finished)
+                if (sulk != null)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: _Sulk(
+                        key: ValueKey(sulk),
+                        size: size,
+                        speed: speed,
+                      ),
+                    ),
+                  ),
+                if (winner)
+                  Positioned(
+                    top: you ? null : ringGap,
+                    bottom: you ? ringGap : null,
+                    child: medalBadge(size * .46),
+                  ),
+                if (pl.finished && !winner)
                   Positioned(
                     top: you ? null : ringGap + 3,
                     bottom: you ? ringGap + 3 : null,
@@ -904,6 +859,153 @@ class _Seat extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The ring round whoever must act, draining from yellow through orange to
+/// red. It stops where it is while animations play.
+class _Countdown extends StatefulWidget {
+  final int left, limit, serial;
+  final bool paused;
+  final double radius;
+  const _Countdown({
+    required this.left,
+    required this.limit,
+    required this.serial,
+    required this.paused,
+    required this.radius,
+  });
+
+  @override
+  State<_Countdown> createState() => _CountdownState();
+}
+
+class _CountdownState extends State<_Countdown>
+    with SingleTickerProviderStateMixin {
+  // a clock, not a flourish: it keeps its pace with animations switched off
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    animationBehavior: AnimationBehavior.preserve,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _wind();
+  }
+
+  void _wind() {
+    _c.value = widget.left / widget.limit;
+    _run();
+  }
+
+  void _run() {
+    if (widget.paused) return _c.stop();
+    _c.animateTo(
+      0,
+      duration: Duration(
+        milliseconds: (_c.value * widget.limit * 1000).round(),
+      ),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _Countdown old) {
+    super.didUpdateWidget(old);
+    if (old.serial != widget.serial || old.left != widget.left) {
+      _wind();
+    } else if (old.paused != widget.paused) {
+      _run();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  static const _orange = Color(0xFFFF8A1F);
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _c,
+    builder: (_, _) {
+      final v = _c.value;
+      return CustomPaint(
+        painter: _RingPainter(
+          fraction: v,
+          radius: widget.radius,
+          color: v > .5
+              ? Color.lerp(_orange, Palette.lightYellow, (v - .5) * 2)!
+              : Color.lerp(Palette.cardRed, _orange, v * 2)!,
+          track: Colors.white.withValues(alpha: .35),
+        ),
+      );
+    },
+  );
+}
+
+/// The sulking face: over the whole avatar for 1.2 s, then a corner badge for
+/// a second.
+class _Sulk extends StatefulWidget {
+  final double size, speed;
+  const _Sulk({super.key, required this.size, required this.speed});
+
+  @override
+  State<_Sulk> createState() => _SulkState();
+}
+
+class _SulkState extends State<_Sulk> with SingleTickerProviderStateMixin {
+  static const _ms = 2200, _cover = 1200, _shrink = 250, _badge = 22.0;
+
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: Duration(
+      milliseconds: widget.speed > 0 ? (_ms / widget.speed).round() : 1,
+    ),
+  )..forward();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _c,
+    builder: (_, _) {
+      final at = widget.speed > 0 ? _c.value * _ms : _ms.toDouble();
+      final u = Curves.easeInOut.transform(
+        ((at - _cover) / _shrink).clamp(0.0, 1.0),
+      );
+      final side = widget.size + (_badge - widget.size) * u;
+      final pop = Curves.easeOutBack.transform((at / 180).clamp(0.0, 1.0));
+      return Align(
+        alignment: Alignment.lerp(Alignment.center, Alignment.topRight, u)!,
+        child: Transform.scale(
+          scale: 1.35 - .35 * pop,
+          child: Container(
+            width: side,
+            height: side,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(side * (.18 + .32 * u)),
+              boxShadow: const [
+                BoxShadow(blurRadius: 4, color: Colors.black45),
+              ],
+            ),
+            child: Text(
+              '😤',
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(fontSize: side * .66, height: 1.1),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 /// The "whose turn" marker: a small solid arrow in the color in play, tipped onto

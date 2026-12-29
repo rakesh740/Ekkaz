@@ -40,17 +40,29 @@ List<String> names(List<FxEvent> e) => [for (final x in e) x.type.name];
 void main() {
   test('a fresh deal shuffles and deals, a rejoin does not', () {
     final fresh = state(cards: const [7, 7, 7, 7]);
-    expect(names(eventsBetween(null, fresh)), ['shuffle', 'deal']);
+    const dealt = ['shuffle', 'deal', 'flip', 'turn'];
+    expect(names(eventsBetween(null, fresh)), dealt);
     expect(eventsBetween(null, state()), isEmpty);
-    expect(names(eventsBetween(state(phase: 'game_over'), fresh)), [
-      'shuffle',
-      'deal',
-    ]);
+    expect(names(eventsBetween(state(phase: 'game_over'), fresh)), dealt);
+  });
+
+  test('a first discard of +2 is dealt, then drawn for', () {
+    final e = eventsBetween(
+      null,
+      state(
+        cards: const [7, 9, 7, 7],
+        current: 2,
+        top: const UnoCard('red', 'draw2', 0),
+        color: 'red',
+      ),
+    );
+    expect(names(e), ['shuffle', 'deal', 'flip', 'draw', 'turn']);
+    expect((e[3].seat, e[3].n, e[3].isPenalty, e.last.to), (1, 2, true, 2));
   });
 
   test('a card like the one on top still counts as played', () {
     final e = eventsBetween(state(), state(cards: [6, 5, 5, 5], current: 1));
-    expect(names(e), ['play', 'turn']);
+    expect(names(e), ['play', 'ring', 'turn']);
     expect((e.first.seat, e.last.to), (0, 1));
   });
 
@@ -85,11 +97,11 @@ void main() {
         color: 'green',
       ),
     );
-    expect(names(e), ['play', 'reverse', 'turn']);
+    expect(names(e), ['play', 'reverse', 'ring', 'turn']);
     expect(e[1].color, 'green');
   });
 
-  test('+4 shows the chosen colour and who owes, then the cards taken', () {
+  test('+4: the badge, the wheel, the ring, then the cards when taken', () {
     final played = state(
       cards: [6, 5, 5, 5],
       current: 1,
@@ -98,25 +110,41 @@ void main() {
       color: 'red',
     );
     final e = eventsBetween(state(), played);
-    expect(names(e), ['play', 'color', 'penalty', 'turn']);
-    expect((e[2].seat, e[2].n, e[2].color), (1, 4, 'red'));
+    expect(names(e), ['play', 'penalty', 'color', 'ring', 'turn']);
+    expect((e[1].seat, e[1].n, e[1].color), (1, 4, 'red'));
     final took = eventsBetween(
       played,
       state(cards: [6, 9, 5, 5], current: 2, drawCount: 46),
     );
     expect(names(took), ['draw', 'turn']);
-    expect((took[0].seat, took[0].n, took[0].stacked), (1, 4, true));
+    expect((took[0].seat, took[0].n, took[0].isPenalty), (1, 4, true));
   });
 
   test('down to one card: called, late, or caught', () {
     final two = state(cards: [2, 5, 5, 5]);
     expect(names(eventsBetween(two, state(cards: [1, 5, 5, 5], current: 1))), [
       'play',
+      'ring',
       'lastCard',
       'turn',
     ]);
+    // a wild as the second to last card: the wheel before "ENO!"
+    expect(
+      names(
+        eventsBetween(
+          two,
+          state(
+            cards: [1, 5, 5, 5],
+            current: 1,
+            top: const UnoCard('none', 'wild', 0),
+            color: 'green',
+          ),
+        ),
+      ),
+      ['play', 'color', 'ring', 'lastCard', 'turn'],
+    );
     final forgot = state(cards: [1, 5, 5, 5], current: 1, catchable: 0);
-    expect(names(eventsBetween(two, forgot)), ['play', 'turn']);
+    expect(names(eventsBetween(two, forgot)), ['play', 'ring', 'turn']);
     expect(
       names(eventsBetween(forgot, state(cards: [1, 5, 5, 5], current: 1))),
       ['lastCard'],
@@ -128,7 +156,7 @@ void main() {
     // the chance just ran out as the next player moved: no call to show
     expect(
       names(eventsBetween(forgot, state(cards: [1, 4, 5, 5], current: 2))),
-      ['play', 'turn'],
+      ['play', 'ring', 'turn'],
     );
   });
 
@@ -137,8 +165,8 @@ void main() {
       state(cards: [1, 5, 5, 5]),
       state(cards: [0, 5, 5, 5], places: [1, 0, 0, 0], current: 1),
     );
-    expect(names(e), ['play', 'finished', 'turn']);
-    expect(e[1].n, 1);
+    expect(names(e), ['play', 'ring', 'finished', 'turn']);
+    expect(e[2].n, 1);
     expect(names(eventsBetween(state(drawCount: 1), state(drawCount: 30))), [
       'shuffle',
     ]);

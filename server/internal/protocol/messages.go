@@ -94,13 +94,14 @@ type State struct {
 	Dir       int      `json:"dir"`
 	Current   int      `json:"current"` // seat that must act
 	DrawCount int      `json:"drawCount"`
-	Pending   int      `json:"pending"`   // cards the current player must draw unless they stack a +2/+4
-	Catchable int      `json:"catchable"` // seat that forgot ENO and can be caught, or -1
-	Finished  []int    `json:"finished"`  // seats that played all their cards, in order
-	Ranking   []int    `json:"ranking"`   // final order of every seat (only when the game is over)
-	TurnLeft  int      `json:"turnLeft"`  // seconds the current player has left, 0 if no timer runs
-	TurnLimit int      `json:"turnLimit"` // length of a turn in seconds
-	Seq       int      `json:"seq"`       // echo it in fx_done
+	Pending   int      `json:"pending"`         // cards the current player must draw unless they stack a +2/+4
+	Catchable int      `json:"catchable"`       // seat that forgot ENO and can be caught, or -1
+	Finished  []int    `json:"finished"`        // seats that played all their cards, in order
+	Ranking   []int    `json:"ranking"`         // final order of every seat (only when the game is over)
+	TurnLeft  int      `json:"turnLeft"`        // seconds the current player has left, 0 if no timer runs
+	TurnLimit int      `json:"turnLimit"`       // length of a turn in seconds
+	Seq       int      `json:"seq"`             // echo it in fx_done
+	Hands     [][]Card `json:"hands,omitempty"` // everyone's, only once the game is over
 }
 
 type Event struct {

@@ -93,7 +93,7 @@ GameState _state({
     pending: pending,
     catchable: catchable,
     turnLeft: turnLeft,
-    turnLimit: 45,
+    turnLimit: 30,
     hand: hand ?? _hand,
     playable: playable,
     players: _players(players, cards: cards, places: places),

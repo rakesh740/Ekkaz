@@ -27,9 +27,6 @@ class GameClient extends ChangeNotifier {
   /// How fast the table animates: 1, 1.5, or 0 for off.
   double fxSpeed = 1;
 
-  /// The table is still showing the end of the game: don't leave it yet.
-  bool tableBusy = false;
-
   // session
   String? code, token, youId;
   RoomInfo? room;

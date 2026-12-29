@@ -19,14 +19,14 @@ const (
 
 // Timings are variables so tests can speed them up.
 var (
-	turnLimit      = 45 * time.Second // a human who takes longer is auto-played
+	turnLimit      = 30 * time.Second // a human who takes longer is auto-played
 	emptyRoomTTL   = 5 * time.Minute
 	botDelayMin    = 800 * time.Millisecond
 	botDelayJitter = 900 * time.Millisecond
 	catchDelayMin  = 2000 * time.Millisecond
 	catchJitter    = 1500 * time.Millisecond
-	fxCap          = 4 * time.Second // the longest the table waits for animations
-	dealCap        = 8 * time.Second // the shuffle and deal are longer
+	fxCap          = 7 * time.Second  // the longest the table waits for animations
+	dealCap        = 10 * time.Second // the shuffle and deal are longer
 )
 
 var botNames = []string{"Robo", "Pixel", "Turbo", "Nova", "Byte", "Zippy", "Gizmo", "Sparky"}
@@ -518,7 +518,7 @@ func (r *Room) autoPlay(gen int) {
 	r.afterChange()
 }
 
-// scheduleBots arranges the next automatic action: a bot move, the 45-second timer for a
+// scheduleBots arranges the next automatic action: a bot move, the 30-second timer for a
 // human's turn, or a bot catching a missed ENO. It does nothing while animations play.
 func (r *Room) scheduleBots() {
 	if !r.started || r.round == nil || r.closed || r.gameOver() {
@@ -633,6 +633,14 @@ func (r *Room) viewFor(seat int) protocol.State {
 	case game.PhaseOver:
 		st.Phase = "game_over"
 		st.Ranking = append(st.Ranking, rd.Ranking...)
+		// nothing left to hide: the results turn the remaining hands face up
+		for _, hand := range rd.Hands {
+			cards := make([]protocol.Card, 0, len(hand))
+			for _, c := range hand {
+				cards = append(cards, protocol.CardOf(c))
+			}
+			st.Hands = append(st.Hands, cards)
+		}
 	default:
 		st.Phase = "play"
 	}

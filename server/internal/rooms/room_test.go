@@ -3,6 +3,8 @@ package rooms
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"eno-server/internal/game"
 	"eno-server/internal/protocol"
 )
 
@@ -142,7 +145,7 @@ func TestFullGameHumanPlusBots(t *testing.T) {
 	}
 }
 
-// A human who does nothing is played automatically when their 45s (here 2s) run out.
+// A human who does nothing is played automatically when their 30s (here 2s) run out.
 func TestIdleHumanIsAutoPlayed(t *testing.T) {
 	_, url := newServer(t)
 	host := dial(t, url)
@@ -352,6 +355,28 @@ func TestSilentClientIsStillAutoPlayed(t *testing.T) {
 		}
 		if tp == "event" && strings.Contains(string(data), "ran out of time") {
 			return
+		}
+	}
+}
+
+// Other players' cards are secret until the game is over.
+func TestHandsAreRevealedOnlyWhenTheGameIsOver(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	r := &Room{rng: rng, round: game.NewRound(3, 0, rng), started: true}
+	for i := range 3 {
+		r.members = append(r.members, &member{id: fmt.Sprint(i), bot: true})
+	}
+	if st := r.viewFor(0); st.Hands != nil {
+		t.Fatalf("hands sent during play: %v", st.Hands)
+	}
+	r.round.Phase = game.PhaseOver
+	st := r.viewFor(0)
+	if len(st.Hands) != 3 {
+		t.Fatalf("want 3 hands, got %d", len(st.Hands))
+	}
+	for i, h := range st.Hands {
+		if len(h) != len(r.round.Hands[i]) {
+			t.Fatalf("seat %d: %d cards, want %d", i, len(h), len(r.round.Hands[i]))
 		}
 	}
 }

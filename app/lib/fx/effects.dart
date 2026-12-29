@@ -203,6 +203,65 @@ extension Effects on Fx {
     });
   }
 
+  /// The first discard: off the draw pile, turning over on its way to [to].
+  Future<void> flip(UnoCard card, Offset from, Rect to, double angle) {
+    final width = to.width * .9;
+    return run(450, (t) {
+      final u = Curves.easeInOutCubic.transform(t);
+      // narrowed by clipping, like the dealt cards
+      final share = (1 - 2 * u).abs();
+      return _layers([
+        _at(
+          arc(from, to.center, u),
+          ClipRect(
+            clipper: _Middle(share),
+            child: u < .5
+                ? UnoCardView(back: true, width: width)
+                : UnoCardView(card: card, width: width),
+          ),
+          angle: angle * u,
+          scale: 1 + .2 * math.sin(u * math.pi),
+        ),
+      ]);
+    });
+  }
+
+  /// The "+4" badge on the pile swells and rings: cards are owed, none taken.
+  Future<void> pulse(Offset at, String text, Color color) => run(
+    450,
+    (t) => _layers([
+      _at(
+        at,
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: color, width: 4),
+          ),
+        ),
+        scale: 1 + 2 * Curves.easeOut.transform(t),
+        opacity: 1 - t,
+      ),
+      _at(
+        at,
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white, width: 2),
+          ),
+          child: fxText(text, 14, Colors.white, edge: color),
+        ),
+        scale: 1 + math.sin(t * math.pi),
+      ),
+    ]),
+  );
+
+  /// Nothing to draw: just time for a change to be seen.
+  Future<void> beat(int ms) => run(ms, (_) => const SizedBox.shrink());
+
   /// [n] cards arc from the draw pile to [to], one by one.
   Future<void> drawCards(
     int n,
@@ -237,35 +296,48 @@ extension Effects on Fx {
     );
   }
 
-  /// A gold light sweeps to the next player, whose avatar glows.
-  Future<void> turnTrail(Offset from, Rect to) => run(500, (t) {
-    final head = Curves.easeInOut.transform(_part(t, 0, .65));
-    final pop = _part(t, .6, 1);
-    return _layers([
-      for (var i = 0; i < 12; i++)
-        if (head - i * .035 >= 0 && pop < 1)
-          _at(
-            arc(from, to.center, head - i * .035, 40),
-            _disc(26.0 - i * 1.6, gold),
-            opacity: (1 - i / 12) * (1 - pop),
-          ),
-      if (pop > 0)
-        _at(
-          to.center,
-          Container(
-            width: to.width,
-            height: to.height,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(to.width * .2),
-              border: Border.all(color: gold, width: 4),
-              boxShadow: const [BoxShadow(color: gold, blurRadius: 18)],
+  /// A gold light sweeps to the next player, whose avatar glows. [onArrive] is
+  /// called as the light gets there.
+  Future<void> turnTrail(Offset from, Rect to, VoidCallback onArrive) {
+    var arrived = false;
+    return run(
+      500,
+      onTick: (t) {
+        if (t >= .6 && !arrived) {
+          arrived = true;
+          onArrive();
+        }
+      },
+      (t) {
+        final head = Curves.easeInOut.transform(_part(t, 0, .65));
+        final pop = _part(t, .6, 1);
+        return _layers([
+          for (var i = 0; i < 12; i++)
+            if (head - i * .035 >= 0 && pop < 1)
+              _at(
+                arc(from, to.center, head - i * .035, 40),
+                _disc(26.0 - i * 1.6, gold),
+                opacity: (1 - i / 12) * (1 - pop),
+              ),
+          if (pop > 0)
+            _at(
+              to.center,
+              Container(
+                width: to.width,
+                height: to.height,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(to.width * .2),
+                  border: Border.all(color: gold, width: 4),
+                  boxShadow: const [BoxShadow(color: gold, blurRadius: 18)],
+                ),
+              ),
+              scale: 1 + .5 * Curves.easeOut.transform(pop),
+              opacity: 1 - pop,
             ),
-          ),
-          scale: 1 + .5 * Curves.easeOut.transform(pop),
-          opacity: 1 - pop,
-        ),
-    ]);
-  });
+        ]);
+      },
+    );
+  }
 
   /// A giant "blocked" slams onto the pile, then a badge stamps the victim.
   Future<void> skip(Color color, Offset pile, Offset victim, double k) {
@@ -373,7 +445,8 @@ extension Effects on Fx {
     );
   }
 
-  /// "+2" / "+4" punching in over an orange orb, with chevrons rising.
+  /// "+2" / "+4" punching in over an orange orb, with chevrons rising. It sits
+  /// over the discard pile while the cards fly to whoever takes them.
   Future<void> penalty(int n, Color color, Offset at, double k) {
     var burst = false;
     return run(
@@ -383,18 +456,19 @@ extension Effects on Fx {
         return _layers([
           _at(
             at,
-            _disc(120 * k, orange),
+            _disc(250 * k, orange),
             scale: slam(t, 1400) * (1 + .08 * math.sin(t * 22)),
             opacity: fade,
           ),
-          for (var i = 0; i < 3; i++)
+          for (var i = 0; i < 6; i++)
             () {
-              final u = (t * 2 + i / 3) % 1;
+              final u = (t * 2 + i / 6) % 1;
+              final side = (i.isEven ? -1 : 1) * (i < 2 ? 0.0 : 62.0);
               return _at(
-                at + Offset(0, (30 - 70 * u) * k),
+                at + Offset(side * k, (70 - 150 * u) * k),
                 Icon(
                   Icons.keyboard_double_arrow_up_rounded,
-                  size: 34 * k,
+                  size: 64 * k,
                   color: Colors.white,
                 ),
                 opacity: (1 - u) * fade,
@@ -402,7 +476,7 @@ extension Effects on Fx {
             }(),
           _at(
             at,
-            fxText('+$n', 50 * k, color),
+            fxText('+$n', 100 * k, color),
             scale: slam(t, 1400),
             opacity: fade,
           ),
@@ -411,30 +485,49 @@ extension Effects on Fx {
       onTick: (t) {
         if (t >= .12 && !burst) {
           burst = true;
-          particles.burst(at, orange, count: 24);
+          particles.burst(at, orange, count: 60, speed: 380);
         }
       },
     );
   }
 
-  /// A starburst behind "ENO!", which shrinks and sticks to the avatar.
-  Future<void> lastCard(Offset at, Offset avatar, double k) => run(1000, (t) {
-    final go = Curves.easeInCubic.transform(_part(t, .65, 1));
+  /// A white flash, light rays and flying shards around "ENO!", which then
+  /// shrinks and sticks to the avatar.
+  Future<void> lastCard(Offset at, Offset avatar, double k) => run(1100, (t) {
+    final go = Curves.easeInCubic.transform(_part(t, .68, 1));
+    final flash = 1 - _part(t, .02, .22);
     return _layers([
+      if (flash > 0)
+        Positioned.fill(
+          child: ColoredBox(color: Colors.white.withValues(alpha: .7 * flash)),
+        ),
       _at(
         at,
         SizedBox.square(
-          dimension: 150 * k,
+          dimension: 330 * k,
+          child: const CustomPaint(painter: _Rays()),
+        ),
+        scale: Curves.easeOut.transform(_part(t, 0, .3)),
+        angle: t * .8,
+        opacity: 1 - _part(t, .55, .75),
+      ),
+      Positioned.fill(
+        child: CustomPaint(painter: _Shards(at, _part(t, .05, .7), k)),
+      ),
+      _at(
+        at,
+        SizedBox.square(
+          dimension: 170 * k,
           child: const CustomPaint(painter: _Starburst()),
         ),
         scale: Curves.easeOutBack.transform(_part(t, 0, .25)),
-        angle: t * .9,
-        opacity: 1 - _part(t, .6, .75),
+        angle: -t * .9,
+        opacity: 1 - _part(t, .62, .76),
       ),
       _at(
         arc(at, avatar, go, 30),
-        fxText('ENO!', 44 * k, const Color(0xFFE81C16)),
-        scale: slam(t, 1000) * (1 - .65 * go),
+        fxText('ENO!', 54 * k, const Color(0xFFE81C16)),
+        scale: slam(t, 1100) * (1 - .7 * go),
         angle: -.12,
       ),
     ]);
@@ -454,8 +547,9 @@ extension Effects on Fx {
     ]),
   );
 
-  /// The table tips and pushes in for the winning card, then eases back.
-  Future<void> winningCard() async {
+  /// The view pushes in toward the winner at [at], then eases back.
+  Future<void> winningCard(Offset at) async {
+    cameraAt = at;
     try {
       await run(
         800,
@@ -467,49 +561,35 @@ extension Effects on Fx {
     }
   }
 
-  /// A word across a gold band.
-  Future<void> banner(String text, Offset at) => run(
-    1100,
-    (t) => _layers([
-      _at(
-        at,
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 34, vertical: 10),
-          decoration: BoxDecoration(
-            color: gold,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white, width: 3),
-            boxShadow: const [BoxShadow(blurRadius: 16, color: Colors.black38)],
-          ),
-          child: fxText(text, 38, const Color(0xFF8A3B00)),
-        ),
-        scale: slam(t, 1100),
-        opacity: 1 - _part(t, .8, 1),
-      ),
-    ]),
-  );
+  /// Sparks of every colour and coins' worth of paper.
+  void confetti(Offset at) {
+    for (final c in const [
+      gold,
+      Color(0xFFE81C16),
+      Color(0xFF2F80ED),
+      Color(0xFF2FA84F),
+      Colors.white,
+    ]) {
+      particles.burst(at, c, count: 30, speed: 420, round: false);
+    }
+  }
 
-  /// A medal flies to its winner.
-  Future<void> medal(int place, Offset from, Offset to) => run(
-    700,
-    (t) => _layers([
-      _at(
-        arc(from, to, Curves.easeInOutCubic.transform(t), 90),
-        Icon(
-          Icons.workspace_premium_rounded,
-          size: 46,
-          color: switch (place) {
-            1 => const Color(0xFFE6B52A),
-            2 => const Color(0xFFA9ADB3),
-            _ => const Color(0xFFB87942),
-          },
-          shadows: const [Shadow(blurRadius: 8, color: Colors.black54)],
+  /// Confetti, and a gold "1st" medal slamming onto the winner.
+  Future<void> champion(Offset at, double k) {
+    if (!off) confetti(at);
+    return run(
+      900,
+      (t) => _layers([
+        _at(at, _disc(190 * k, gold), opacity: 1 - _part(t, .5, 1)),
+        _at(
+          at,
+          medalBadge(84 * k),
+          scale: slam(t, 900),
+          opacity: 1 - _part(t, .85, 1),
         ),
-        angle: (1 - t) * math.pi * 3,
-        scale: 1.6 - .6 * t,
-      ),
-    ]),
-  );
+      ]),
+    );
+  }
 
   /// Coins stream from [from] into [to], then burst.
   Future<void> coins(Offset from, Offset to) async {
@@ -527,6 +607,112 @@ extension Effects on Fx {
     );
     if (!off) particles.burst(to, gold, count: 60, round: false);
   }
+}
+
+/// The gold "1st" medal.
+Widget medalBadge(double size) => Container(
+  width: size,
+  height: size,
+  alignment: Alignment.center,
+  decoration: BoxDecoration(
+    shape: BoxShape.circle,
+    gradient: const LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFFFFE9A0), Color(0xFFE6B52A), Color(0xFFB8860B)],
+    ),
+    border: Border.all(color: Colors.white, width: size * .06),
+    boxShadow: const [BoxShadow(blurRadius: 8, color: Colors.black54)],
+  ),
+  child: fxText('1st', size * .34, Colors.white, edge: const Color(0xFF8A5A00)),
+);
+
+/// The middle [share] of a card's width, as it turns over.
+class _Middle extends CustomClipper<Rect> {
+  final double share;
+  const _Middle(this.share);
+
+  @override
+  Rect getClip(Size size) => Rect.fromCenter(
+    center: size.center(Offset.zero),
+    width: size.width * share,
+    height: size.height,
+  );
+
+  @override
+  bool shouldReclip(_Middle old) => old.share != share;
+}
+
+/// Thin wedges of light fanning out from the middle.
+class _Rays extends CustomPainter {
+  const _Rays();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.width / 2;
+    const rays = 16;
+    final paint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          const Color(0xFFFFF6B0).withValues(alpha: .95),
+          const Color(0xFFFFE23F).withValues(alpha: 0),
+        ],
+      ).createShader(Rect.fromCircle(center: c, radius: r));
+    for (var i = 0; i < rays; i++) {
+      final a = i * math.pi * 2 / rays;
+      final half = (i.isEven ? .11 : .06);
+      canvas.drawPath(
+        Path()
+          ..moveTo(c.dx, c.dy)
+          ..lineTo(c.dx + math.cos(a - half) * r, c.dy + math.sin(a - half) * r)
+          ..lineTo(c.dx + math.cos(a + half) * r, c.dy + math.sin(a + half) * r)
+          ..close(),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Rays old) => false;
+}
+
+/// Splinters thrown out from [at] as [t] goes from 0 to 1.
+class _Shards extends CustomPainter {
+  final Offset at;
+  final double t, k;
+  const _Shards(this.at, this.t, this.k);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (t <= 0 || t >= 1) return;
+    const colors = [Color(0xFFFFE23F), Colors.white, orange, Color(0xFFE81C16)];
+    final out = Curves.easeOutCubic.transform(t);
+    for (var i = 0; i < 22; i++) {
+      // the same splinters every frame: angle, reach and size come from i
+      final a = i * 2.4;
+      final reach = (90 + (i * 37) % 110) * k * out;
+      final long = (10 + (i * 13) % 14) * k * (1 - .5 * t);
+      canvas.save();
+      canvas.translate(
+        at.dx + math.cos(a) * reach,
+        at.dy + math.sin(a) * reach,
+      );
+      canvas.rotate(a + t * (i.isEven ? 6 : -6));
+      canvas.drawPath(
+        Path()
+          ..moveTo(long, 0)
+          ..lineTo(-long * .5, long * .35)
+          ..lineTo(-long * .2, -long * .4)
+          ..close(),
+        Paint()..color = colors[i % 4].withValues(alpha: 1 - t),
+      );
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Shards old) => old.t != t;
 }
 
 class _Starburst extends CustomPainter {

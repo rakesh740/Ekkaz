@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../net/client.dart';
 import '../net/models.dart';
@@ -11,10 +12,20 @@ import 'effects.dart';
 import 'events.dart';
 import 'fx.dart';
 
+/// A card on the discard pile, with the tilt it was dropped with.
+class Landed {
+  final int id;
+  final UnoCard card;
+  final double angle;
+  final Offset shift; // design px
+  const Landed(this.id, this.card, this.angle, this.shift);
+}
+
 /// Watches the game and shows what happened, one major effect at a time.
 ///
-/// The state is always applied first; this only hides what is still "in the
-/// air". While [busy] the table takes no input, and the server is told to hold
+/// The server's state is the truth and input works on it, but the table draws
+/// [view]: each new state is let into it piece by piece, as the animation gets
+/// there. While [busy] the table takes no input, and the server is told to hold
 /// the bots and the timer until the queue is empty.
 class Director extends ChangeNotifier {
   Director(this.client, this.fx);
@@ -26,35 +37,50 @@ class Director extends ChangeNotifier {
   TableLayout? layout;
   bool reducedMotion = false;
 
-  GameState? _last;
-  final _queue = <Future<void> Function()>[];
-  final _hidden = <int, int>{}; // seat -> newest cards not yet shown
-  final _random = math.Random();
-  bool _disposed = false;
+  /// What the table shows. Behind the server's state while animations play;
+  /// its current seat is -1 until the first turn starts.
+  GameState? view;
 
+  /// One per card of [view]'s hand: the same card keeps its id as the hand
+  /// changes around it.
+  List<int> handIds = const [];
+
+  /// My cards that are marked as playable.
+  final glow = <int>{};
+
+  /// Newest last: the top card and a few under it.
+  final pile = <Landed>[];
+  static const _pileMax = 8;
+
+  bool showDraw = true; // the corner draw pile
+  bool showDiscard = true; // the discard pile and the ring round it
   bool busy = false;
   bool dealing = false;
 
-  /// Cards played but still in the air, so not yet on the pile.
-  int flying = 0;
+  /// Changes whenever the countdown should start again.
+  int turnSerial = 0;
 
-  /// The turn of the newest card on the pile.
-  double landAngle = 0;
-
-  /// Where my card was when I let go of it.
+  /// Where my card was when I let go of it, and which one it was.
   Rect? myPlayFrom;
+  int? myPlayIdx;
 
   /// Who has called ENO and still holds one card.
   final calledLast = <int>{};
 
-  /// Who is sulking after being skipped.
-  final annoyed = <int, Timer>{};
+  /// Who is sulking after a skip or a penalty, numbered so a repeat restarts.
+  final sulking = <int, int>{};
+  final _sulkTimers = <int, Timer>{};
+  int _sulks = 0;
 
   /// Effects that failed and were skipped, for the tests.
   static int dropped = 0;
 
-  /// How many of [seat]'s newest cards have not landed yet.
-  int hidden(int seat) => _hidden[seat] ?? 0;
+  GameState? _last; // the newest state from the server
+  List<int> _lastIds = const [];
+  int _nextId = 0, _landings = 0;
+  final _queue = <Future<void> Function()>[];
+  final _random = math.Random();
+  bool _disposed = false;
 
   void start() {
     client.addListener(_onClient);
@@ -64,41 +90,86 @@ class Director extends ChangeNotifier {
   void _onClient() {
     final g = client.game;
     if (g == null || identical(g, _last)) return;
-    final first = _last == null;
-    final events = eventsBetween(_last, g);
+    final prev = _last;
+    final events = eventsBetween(prev, g);
+    final fresh = prev == null || events.any((e) => e.type == FxType.deal);
+    final ids = _idsFor(prev, g, fresh);
     _last = g;
-    play(events, settle: first);
+    _lastIds = ids;
+    if (view == null) {
+      view = g;
+      handIds = ids;
+      _land(g.top);
+      _glowFrom(g, ids);
+    }
+    play(events);
   }
 
-  /// Queues [events]. [settle] waits first for the screen to finish turning.
-  void play(List<FxEvent> events, {bool settle = false}) {
+  /// Which card of the new hand is which card of the old one.
+  List<int> _idsFor(GameState? prev, GameState g, bool fresh) {
+    if (prev == null || fresh) {
+      return [for (var i = 0; i < g.hand.length; i++) _nextId++];
+    }
+    var left = [for (var i = 0; i < prev.hand.length; i++) i];
+    // the card I played is the one that went, even if another looks like it
+    final played = myPlayIdx;
+    if (played != null &&
+        played < left.length &&
+        g.hand.length == left.length - 1) {
+      final rest = [...left]..removeAt(played);
+      if (List.generate(
+        rest.length,
+        (i) => prev.hand[rest[i]].sameAs(g.hand[i]),
+      ).every((same) => same)) {
+        left = rest;
+      }
+      myPlayIdx = null;
+    }
+    var j = 0;
+    return [
+      for (final card in g.hand)
+        () {
+          var at = j;
+          while (at < left.length && !prev.hand[left[at]].sameAs(card)) {
+            at++;
+          }
+          if (at == left.length) return _nextId++;
+          j = at + 1;
+          return _lastIds[left[at]];
+        }(),
+    ];
+  }
+
+  /// Queues [events], then lets the whole of the newest state show.
+  void play(List<FxEvent> events) {
     final g = _last;
     if (g == null) return;
+    final ids = _lastIds;
     fx.speed = reducedMotion ? 0 : client.fxSpeed;
-    if (events.any((e) => e.type == FxType.play)) {
-      landAngle = (_random.nextDouble() - .5) * .7;
-    }
-    calledLast.removeWhere((s) => g.players[s].cards != 1);
-    if (fx.off) {
+
+    if (fx.off && !busy) {
       for (final e in events) {
         if (e.type == FxType.lastCard) calledLast.add(e.seat);
-        if (e.type == FxType.skip) _annoy(e.seat);
+        if (e.type == FxType.skip || (e.type == FxType.draw && e.isPenalty)) {
+          _sulk(e.seat);
+        }
+        if (e.type == FxType.play) _land(e.card!);
       }
-    } else if (events.isNotEmpty) {
-      if (settle) {
-        // real time, whatever the speed: the phone takes a while to rotate
-        _queue.add(
-          () =>
-              fx.run((1300 * fx.speed).round(), (_) => const SizedBox.shrink()),
-        );
-      }
-      for (final e in events) {
-        _queue.add(_step(e, g));
-      }
+      _commit(g, ids);
+      _finish();
+      return;
     }
+
+    if (!busy && events.any((e) => e.type == FxType.deal)) _blank(g);
+    for (final e in events) {
+      _queue.add(_step(e, g, ids));
+    }
+    _queue.add(() async => _commit(g, ids));
     if (busy) {
-      notifyListeners();
-    } else if (_queue.isEmpty) {
+      _changed();
+    } else if (events.isEmpty) {
+      _queue.clear();
+      _commit(g, ids);
       _finish();
     } else {
       _drain();
@@ -106,8 +177,8 @@ class Director extends ChangeNotifier {
   }
 
   Future<void> _drain() async {
-    busy = client.tableBusy = true;
-    notifyListeners();
+    busy = true;
+    _changed();
     await WidgetsBinding.instance.endOfFrame; // so the widgets can be found
     while (_queue.isNotEmpty && !_disposed) {
       try {
@@ -116,66 +187,157 @@ class Director extends ChangeNotifier {
         dropped++;
         debugPrint('animation dropped: $e');
       }
-      if (!_disposed) notifyListeners();
     }
-    if (_disposed) return;
-    final over = _last?.over ?? false;
-    _finish();
-    if (over) client.refresh(); // on to the results
+    if (!_disposed) _finish();
   }
 
   void _finish() {
-    busy = client.tableBusy = false;
-    dealing = false;
-    flying = 0;
-    _hidden.clear();
+    busy = false;
     client.fxDone(_last?.seq ?? 0);
-    notifyListeners();
+    _changed();
   }
 
-  void _reveal(int seat) {
-    final left = hidden(seat) - 1;
-    left > 0 ? _hidden[seat] = left : _hidden.remove(seat);
+  void _changed() {
     if (!_disposed) notifyListeners();
   }
 
-  void _annoy(int seat) {
-    annoyed[seat]?.cancel();
-    annoyed[seat] = Timer(const Duration(seconds: 2), () {
-      annoyed.remove(seat);
-      notifyListeners();
-    });
+  // ---------- what the table shows ----------
+
+  /// An empty table, ready to be dealt on.
+  void _blank(GameState g) {
+    view = g.copyWith(
+      current: -1,
+      pending: 0,
+      catchable: -1,
+      color: 'none',
+      dir: 1,
+      hand: const [],
+      playable: const [],
+      players: [for (final p in g.players) p.copyWith(cards: 0, place: 0)],
+    );
+    handIds = const [];
+    glow.clear();
+    pile.clear();
+    calledLast.clear();
+    showDraw = showDiscard = false;
+    dealing = true;
+    _changed();
   }
 
-  Rect? _fan(GameState g, int seat) =>
-      fx.rect(seat == g.you ? 'hand' : 'fan$seat');
+  /// Everything catches up with [g].
+  void _commit(GameState g, List<int> ids) {
+    view = g;
+    handIds = ids;
+    _glowFrom(g, ids);
+    if (pile.isEmpty || !pile.last.card.sameAs(g.top)) _land(g.top);
+    showDraw = showDiscard = true;
+    dealing = false;
+    calledLast.removeWhere(
+      (s) => s >= g.players.length || g.players[s].cards != 1,
+    );
+    turnSerial++;
+    _changed();
+  }
 
-  /// The work for one event. Anything it must hide is hidden now, so nothing
-  /// shows up early while earlier effects play.
-  Future<void> Function() _step(FxEvent e, GameState g) {
-    if (e.type == FxType.deal) {
-      dealing = true;
-      for (var s = 0; s < g.players.length; s++) {
-        _hidden[s] = g.players[s].cards;
-      }
+  /// The turn has arrived: the highlight, the countdown and the playable cards.
+  void _handTurn(GameState g, List<int> ids) {
+    view = view!.copyWith(
+      current: g.current,
+      turnLeft: g.turnLeft,
+      phase: g.phase,
+      playable: g.playable,
+    );
+    _glowFrom(g, ids);
+    turnSerial++;
+    _changed();
+  }
+
+  void _glowFrom(GameState g, List<int> ids) {
+    glow.clear();
+    if (g.myTurn && (g.phase == 'play' || g.phase == 'drawn')) {
+      glow.addAll([
+        for (final i in g.playable)
+          if (i < ids.length) ids[i],
+      ]);
     }
-    if (e.type == FxType.draw) _hidden[e.seat] = hidden(e.seat) + e.n;
-    if (e.type == FxType.play) flying++;
+  }
 
+  void _player(int seat, {int Function(int)? cards, int? place}) {
+    final v = view!;
+    view = v.copyWith(
+      players: [
+        for (final p in v.players)
+          p.seat == seat
+              ? p.copyWith(cards: cards?.call(p.cards), place: place)
+              : p,
+      ],
+    );
+    _changed();
+  }
+
+  void _take(UnoCard card, int id) {
+    view = view!.copyWith(hand: [...view!.hand, card]);
+    handIds = [...handIds, id];
+  }
+
+  void _land(UnoCard card, [double angle = 0]) {
+    final n = ++_landings;
+    double r(int k) =>
+        ((n * k) % 97) / 97 - .5; // stable pseudo-random in -.5..+.5
+    pile.add(
+      Landed(n, card, angle + r(41) * .5, Offset(r(53) * 12, r(29) * 10)),
+    );
+    if (pile.length > _pileMax) pile.removeAt(0);
+  }
+
+  void _sulk(int seat) {
+    _sulkTimers[seat]?.cancel();
+    sulking[seat] = ++_sulks;
+    final speed = fx.speed > 0 ? fx.speed : 1;
+    _sulkTimers[seat] = Timer(
+      Duration(milliseconds: (2200 * timeDilation / speed).round()),
+      () {
+        sulking.remove(seat);
+        _changed();
+      },
+    );
+    _changed();
+  }
+
+  // ---------- the effects ----------
+
+  /// The work for one event of state [g], whose hand has the ids [ids].
+  Future<void> Function() _step(FxEvent e, GameState g, List<int> ids) {
+    final angle = (_random.nextDouble() - .5) * .7;
     return () async {
       final t = layout;
-      if (t == null) return;
+      if (t == null || view == null) return;
       final k = t.k;
+      final mine = e.seat == g.you;
       final center = t.map(TableLayout.tableCenter, Anchor.center);
-      final pile = fx.rect('pile');
+      final pileAt = fx.rect('pile');
       final draw = fx.rect('draw');
-      final color = palette.unoColor(e.color == 'none' ? g.color : e.color);
-      final fan = _fan(g, e.seat)?.center;
-      final avatar = fx.rect('avatar${e.seat}');
+      final color = e.color == 'none' && g.color == 'none'
+          ? orange
+          : palette.unoColor(e.color == 'none' ? g.color : e.color);
+      Rect? fan(int seat) => fx.rect(seat == g.you ? 'hand' : 'fan$seat');
+      final hand = e.seat < 0 ? null : fan(e.seat)?.center;
+      final avatar = e.seat < 0 ? null : fx.rect('avatar${e.seat}');
 
       switch (e.type) {
         case FxType.shuffle:
-          if (draw != null) await fx.shuffle(center, draw.center, 56 * k);
+          // mid-game, the discards under the top card go back into the deck
+          if (!dealing && pile.length > 1) {
+            pile.removeRange(0, pile.length - 1);
+            _changed();
+          }
+          try {
+            if (draw != null) await fx.shuffle(center, draw.center, 56 * k);
+          } finally {
+            showDraw = true;
+            _changed();
+          }
+
         case FxType.deal:
           final n = g.players.length;
           final seats = <int>[];
@@ -183,102 +345,190 @@ class Director extends ChangeNotifier {
           for (var card = 0; card < 7; card++) {
             for (var i = 1; i <= n; i++) {
               final s = (g.you + i) % n;
-              final to = _fan(g, s)?.center;
+              final to = fan(s)?.center;
               if (to == null) continue;
               seats.add(s);
               targets.add(to);
             }
           }
+          var got = 0;
           try {
             if (draw != null) {
-              await fx.deal(
-                draw.center,
-                targets,
-                34 * k,
-                (i) => _reveal(seats[i]),
-              );
+              await fx.deal(draw.center, targets, 34 * k, (i) {
+                final s = seats[i];
+                if (s == g.you && got < g.hand.length) {
+                  _take(g.hand[got], ids[got]);
+                  got++;
+                }
+                _player(s, cards: (c) => c + 1);
+              });
             }
           } finally {
-            dealing = false;
-            _hidden.clear();
+            for (var s = 0; s < n; s++) {
+              _player(s, cards: (_) => math.min(7, g.players[s].cards));
+            }
+            view = view!.copyWith(hand: g.hand.take(7).toList());
+            handIds = ids.take(7).toList();
+            _changed();
           }
-        case FxType.play:
-          final mine = e.seat == g.you;
-          final fanRect = _fan(g, e.seat);
-          final from =
-              (mine ? myPlayFrom : null) ??
-              (fanRect == null
-                  ? null
-                  : Rect.fromCenter(
-                      center: fanRect.center,
-                      width: 30 * k,
-                      height: 45 * k,
-                    ));
-          myPlayFrom = null;
+
+        case FxType.flip:
           try {
-            if (from != null && pile != null) {
+            if (draw != null && pileAt != null) {
+              await fx.flip(g.top, draw.center, pileAt, angle);
+            }
+          } finally {
+            _land(g.top, angle);
+            showDiscard = true;
+            dealing = false;
+            view = view!.copyWith(top: g.top, color: g.color, dir: g.dir);
+            _changed();
+          }
+
+        case FxType.play:
+          Rect? from = mine ? myPlayFrom : null;
+          myPlayFrom = null;
+          if (mine) {
+            // it leaves my hand now, and the others close up
+            final gone = handIds.indexWhere((id) => !ids.contains(id));
+            if (gone >= 0) {
+              from ??= fx.rect('card${handIds[gone]}');
+              view = view!.copyWith(
+                hand: [...view!.hand]..removeAt(gone),
+                playable: const [],
+              );
+              handIds = [...handIds]..removeAt(gone);
+            }
+          }
+          _player(e.seat, cards: (c) => math.max(0, c - 1));
+          final fanRect = fan(e.seat);
+          from ??= fanRect == null
+              ? null
+              : Rect.fromCenter(
+                  center: fanRect.center,
+                  width: 30 * k,
+                  height: 45 * k,
+                );
+          try {
+            if (from != null && pileAt != null) {
               await fx.playCard(
                 e.card!,
                 from,
-                pile,
+                pileAt,
                 width: mine ? 84 : 32 * k,
-                toWidth: pile.width * .9,
-                angle: landAngle,
+                toWidth: pileAt.width * .9,
+                angle: angle,
               );
             }
           } finally {
-            if (flying > 0) flying--;
+            _land(e.card!, angle);
+            glow.clear();
+            view = view!.copyWith(top: e.card);
+            _changed();
           }
-        case FxType.draw:
+
+        case FxType.skip:
+          if (hand != null && pileAt != null) {
+            await fx.skip(color, pileAt.center, hand, k);
+          }
+          if (!_disposed) _sulk(e.seat);
+
+        case FxType.reverse:
+          if (pileAt != null) await fx.reverse(color, pileAt.center, k);
+
+        case FxType.penalty:
+          view = view!.copyWith(pending: g.pending);
+          _changed();
+          await fx.pulse(
+            t.map(TableLayout.badge, Anchor.center),
+            '+${g.pending}',
+            palette.accent,
+          );
+
+        case FxType.color:
+          await fx.wild(palette, e.color, center, k);
+
+        case FxType.ring:
+          final v = view!;
+          final turned = v.color != g.color || v.dir != g.dir;
+          view = v.copyWith(color: g.color, dir: g.dir, catchable: g.catchable);
+          _changed();
+          if (turned) await fx.beat(250); // long enough to be seen changing
+
+        case FxType.lastCard:
           try {
-            if (draw != null && fan != null) {
+            if (hand != null && avatar != null) {
+              await fx.lastCard(hand, avatar.center, k);
+            }
+          } finally {
+            calledLast.add(e.seat);
+            _changed();
+          }
+
+        case FxType.caught:
+          if (hand != null) await fx.caught(hand, k);
+
+        case FxType.draw:
+          final coming = [
+            if (mine)
+              for (var i = 0; i < ids.length; i++)
+                if (!handIds.contains(ids[i])) i,
+          ];
+          if (e.isPenalty) {
+            view = view!.copyWith(pending: g.pending);
+            _sulk(e.seat);
+          }
+          var got = 0;
+          try {
+            if (draw != null && hand != null) {
               await Future.wait([
-                fx.drawCards(
-                  e.n,
-                  draw.center,
-                  fan,
-                  40 * k,
-                  () => _reveal(e.seat),
-                ),
-                if (e.stacked) fx.penalty(e.n, color, fan, k),
+                fx.drawCards(e.n, draw.center, hand, 40 * k, () {
+                  if (got < coming.length) {
+                    _take(g.hand[coming[got]], ids[coming[got]]);
+                    got++;
+                  }
+                  _player(e.seat, cards: (c) => c + 1);
+                }),
+                if (e.isPenalty && pileAt != null)
+                  fx.penalty(e.n, color, pileAt.center, k),
               ]);
             }
           } finally {
-            _hidden.remove(e.seat);
+            if (mine) {
+              view = view!.copyWith(hand: g.hand);
+              handIds = ids;
+            }
+            _player(e.seat, cards: (_) => g.players[e.seat].cards);
           }
-        case FxType.turn:
-          final from = fx.rect('avatar${e.seat}');
-          final to = fx.rect('avatar${e.to}');
-          // alongside whatever comes next: nothing waits for it
-          if (from != null && to != null) {
-            unawaited(fx.turnTrail(from.center, to));
-          }
-        case FxType.skip:
-          if (fan != null && pile != null) {
-            await fx.skip(color, pile.center, fan, k);
-          }
-          if (!_disposed) _annoy(e.seat);
-        case FxType.reverse:
-          if (pile != null) await fx.reverse(color, pile.center, k);
-        case FxType.color:
-          await fx.wild(palette, e.color, center, k);
-        case FxType.penalty:
-          if (fan != null) await fx.penalty(e.n, color, fan, k);
-        case FxType.lastCard:
-          void stick() {
-            if (_disposed) return;
-            calledLast.add(e.seat);
-            notifyListeners();
-          }
-          if (fan != null && avatar != null) {
-            unawaited(fx.lastCard(fan, avatar.center, k).whenComplete(stick));
-          } else {
-            stick();
-          }
-        case FxType.caught:
-          if (fan != null) await fx.caught(fan, k);
+
         case FxType.finished:
-          await fx.winningCard();
+          try {
+            if (avatar != null && e.n == 1) {
+              await fx.winningCard(avatar.center);
+              await fx.champion(avatar.center, k);
+            }
+          } finally {
+            _player(e.seat, place: e.n);
+          }
+
+        case FxType.turn:
+          final from = e.seat < 0
+              ? pileAt?.center
+              : fx.rect('avatar${e.seat}')?.center;
+          final to = fx.rect('avatar${e.to}');
+          var arrived = false;
+          void arrive() {
+            if (arrived || _disposed) return;
+            arrived = true;
+            _handTurn(g, ids);
+          }
+          try {
+            if (from != null && to != null) {
+              await fx.turnTrail(from, to, arrive);
+            }
+          } finally {
+            arrive();
+          }
       }
     };
   }
@@ -287,8 +537,7 @@ class Director extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     client.removeListener(_onClient);
-    client.tableBusy = false;
-    for (final t in annoyed.values) {
+    for (final t in _sulkTimers.values) {
       t.cancel();
     }
     super.dispose();

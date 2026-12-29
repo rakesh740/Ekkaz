@@ -3,20 +3,24 @@ import 'package:flutter/material.dart';
 
 import '../net/models.dart';
 import 'director.dart';
-import 'effects.dart';
 import 'events.dart';
 
 class DebugPanel extends StatelessWidget {
   final Director director;
   final GameState g;
-  const DebugPanel({super.key, required this.director, required this.g});
+  final void Function(GameState preview) onResults;
+  const DebugPanel({
+    super.key,
+    required this.director,
+    required this.g,
+    required this.onResults,
+  });
 
   @override
   Widget build(BuildContext context) {
     // act on the first opponent, and on me where the effect is about me
     final other = (g.you + 1) % g.players.length;
     final next = (g.you + 2) % g.players.length;
-    final fx = director.fx;
 
     Widget button(String label, void Function() run) => FilledButton.tonal(
       onPressed: run,
@@ -34,28 +38,38 @@ class DebugPanel extends StatelessWidget {
       FxType type, {
       int n = 0,
       String color = 'red',
-      bool stacked = false,
+      bool isPenalty = false,
     }) => FxEvent(
       type,
       seat: other,
-      stacked: stacked,
+      isPenalty: isPenalty,
       to: next,
       n: n,
       color: color,
       card: UnoCard(color, 'number', 5),
     );
 
-    Future<void> results() async {
-      final at = fx.rect('pile')?.center;
-      final top = fx.rect('draw')?.center;
-      if (at == null || top == null) return;
-      await fx.banner('WIN!', at);
-      for (var place = 1; place <= 2; place++) {
-        final to = fx.rect('avatar${place == 1 ? other : next}')?.center;
-        if (to != null) await fx.medal(place, at, to);
-      }
-      await fx.coins(top, at);
-    }
+    // the results as they would look with everyone placed in seat order
+    void results() => onResults(
+      GameState(
+        phase: 'game_over',
+        you: g.you,
+        current: g.current,
+        dir: g.dir,
+        drawCount: g.drawCount,
+        catchable: -1,
+        turnLeft: 0,
+        turnLimit: g.turnLimit,
+        hand: const [],
+        playable: const [],
+        players: g.players,
+        finished: const [],
+        ranking: [for (var i = 0; i < g.players.length; i++) i],
+        top: g.top,
+        color: g.color,
+        hands: [for (final p in g.players) g.hand.take(p.seat).toList()],
+      ),
+    );
 
     return SizedBox(
       width: 250,
@@ -78,11 +92,11 @@ class DebugPanel extends StatelessWidget {
               event('Wild', [e(FxType.color, color: 'blue')]),
               event('+2', [e(FxType.penalty, n: 2, color: 'yellow')]),
               event('+4 draw', [
-                e(FxType.draw, n: 4, color: 'red', stacked: true),
+                e(FxType.draw, n: 4, color: 'red', isPenalty: true),
               ]),
               event('Last card', [e(FxType.lastCard)]),
               event('Caught', [e(FxType.caught)]),
-              event('Winning', [e(FxType.finished)]),
+              event('Winning', [e(FxType.finished, n: 1)]),
               button('Results', results),
             ],
           ),

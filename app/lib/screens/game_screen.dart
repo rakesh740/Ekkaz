@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -13,8 +15,10 @@ import '../net/client.dart';
 import '../net/models.dart';
 import '../theme.dart';
 import '../widgets/round_table.dart';
+import '../widgets/table_background.dart';
 import '../widgets/table_layout.dart';
 import '../widgets/uno_card_view.dart';
+import 'results_screen.dart';
 
 class GameScreen extends StatefulWidget {
   final GameClient client;
@@ -27,13 +31,18 @@ class GameScreen extends StatefulWidget {
 class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   late final Fx _fx = Fx(this);
   late final Director _director = Director(widget.client, _fx);
-  bool _started = false;
+  Timer? _settle; // runs while the phone turns
+  bool _turned = false; // the screen is wide
+  bool _ready = false; // and has stopped turning: show the table
+  GameState? _preview; // results called up from the debug panel
   bool _debug = false; // the temporary effects panel
   bool _unoArmed = false; // "I will call UNO with my next play"
   bool _askingColor = false;
 
   GameClient get c => widget.client;
-  GameState get g => c.game!;
+
+  /// What the table shows, which is behind the server while animations play.
+  GameState get g => _director.view ?? c.game!;
 
   @override
   void initState() {
@@ -49,14 +58,24 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _director.reducedMotion = MediaQuery.disableAnimationsOf(context);
-    if (!_started) {
-      _started = true;
+    _awaitRotation(MediaQuery.orientationOf(context) == Orientation.landscape);
+  }
+
+  /// The table is not shown, or anything on it moved, until the screen has
+  /// finished turning. A window that cannot turn gets it after a while anyway.
+  void _awaitRotation(bool wide) {
+    if (_ready || (_settle != null && (_turned || !wide))) return;
+    _turned = wide;
+    _settle?.cancel();
+    _settle = Timer(Duration(milliseconds: wide ? 450 : 1500), () {
       _director.start();
-    }
+      setState(() => _ready = true);
+    });
   }
 
   @override
   void dispose() {
+    _settle?.cancel();
     _director.dispose();
     _fx.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -75,7 +94,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       if (picked == null || !mounted) return;
       color = picked;
     }
-    _director.myPlayFrom = from;
+    _director
+      ..myPlayFrom = from
+      ..myPlayIdx = idx;
     c.play(
       idx,
       color: color,
@@ -93,11 +114,21 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      ListenableBuilder(listenable: _director, builder: (_, _) => _table());
+  Widget build(BuildContext context) {
+    if (!_ready) {
+      return Scaffold(
+        body: TableBackground(dark: Palette.of(context).dark, table: false),
+      );
+    }
+    return ListenableBuilder(
+      listenable: _director,
+      builder: (_, _) => _table(),
+    );
+  }
 
   Widget _table() {
     final me = g.players[g.you];
+    final over = g.over && !_director.busy;
 
     // Prompts that need an answer from this player, shown once per state change.
     if (g.myTurn && g.phase == 'start_color' && !_director.busy) {
@@ -116,75 +147,98 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
           _director
             ..layout = t
             ..palette = Palette.of(context);
-          return Stack(
-            children: [
-              // the table and the hand: no input while a major effect plays
-              Positioned.fill(
-                child: AbsorbPointer(
-                  absorbing: _director.busy,
-                  child: _camera(
-                    Stack(
-                      children: [
-                        // the table fills the whole screen
-                        Positioned.fill(
-                          child: RoundTable(
-                            client: c,
-                            g: g,
-                            layout: t,
-                            director: _director,
-                          ),
+          return TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 250),
+            builder: (_, v, child) => Opacity(opacity: v, child: child),
+            child: Stack(
+              children: [
+                // the table and the hand: no input while a major effect plays
+                Positioned.fill(
+                  child: AbsorbPointer(
+                    absorbing: _director.busy,
+                    // the results are read over a blurred table
+                    child: ImageFiltered(
+                      enabled: over || _preview != null,
+                      imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                      child: _camera(
+                        Stack(
+                          children: [
+                            // the table fills the whole screen
+                            Positioned.fill(
+                              child: RoundTable(
+                                client: c,
+                                g: g,
+                                layout: t,
+                                director: _director,
+                              ),
+                            ),
+                            Positioned(
+                              bottom: safe.bottom,
+                              left: safe.left,
+                              right: safe.right,
+                              height: TableLayout.barH,
+                              child: _bottomBar(t, me, safe),
+                            ),
+                          ],
                         ),
-                        Positioned(
-                          bottom: safe.bottom,
-                          left: safe.left,
-                          right: safe.right,
-                          height: TableLayout.barH,
-                          child: _bottomBar(t, me, safe),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                top: safe.top,
-                left: safe.left,
-                right: safe.right,
-                height: barH,
-                child: _TopBar(
-                  client: c,
-                  g: g,
-                  onDebug: kDebugMode
-                      ? () => setState(() => _debug = !_debug)
-                      : null,
-                ),
-              ),
-              Positioned.fill(child: FxLayer(_fx)),
-              if (_debug)
                 Positioned(
-                  top: safe.top + barH,
-                  right: safe.right + 8,
-                  child: DebugPanel(director: _director, g: g),
+                  top: safe.top,
+                  left: safe.left,
+                  right: safe.right,
+                  height: barH,
+                  child: _TopBar(
+                    client: c,
+                    g: g,
+                    onDebug: kDebugMode
+                        ? () => setState(() => _debug = !_debug)
+                        : null,
+                  ),
                 ),
-            ],
+                Positioned.fill(child: FxLayer(_fx)),
+                if (_debug)
+                  Positioned(
+                    top: safe.top + barH,
+                    right: safe.right + 8,
+                    child: DebugPanel(
+                      director: _director,
+                      g: g,
+                      onResults: (preview) => setState(() {
+                        _debug = false;
+                        _preview = preview;
+                      }),
+                    ),
+                  ),
+                if (over)
+                  Positioned.fill(child: ResultsScreen(client: c))
+                else if (_preview != null)
+                  Positioned.fill(
+                    child: ResultsScreen(
+                      client: c,
+                      preview: _preview,
+                      onClose: () => setState(() => _preview = null),
+                    ),
+                  ),
+              ],
+            ),
           );
         },
       ),
     );
   }
 
-  /// Tips the table toward the viewer for the winning card.
+  /// Pushes in toward the winner.
   Widget _camera(Widget child) => ValueListenableBuilder(
     valueListenable: _fx.camera,
     child: child,
-    builder: (_, v, child) => Transform(
-      alignment: Alignment.center,
-      transform: v == 0
-          ? Matrix4.identity()
-          : (Matrix4.identity()
-              ..setEntry(3, 2, .0012)
-              ..rotateX(-.22 * v)
-              ..scaleByDouble(1 + .12 * v, 1 + .12 * v, 1, 1)),
+    builder: (_, v, child) => Transform.scale(
+      scale: 1 + .22 * v,
+      alignment: Alignment.topLeft,
+      origin: _fx.cameraAt,
       child: child,
     ),
   );
@@ -194,7 +248,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       SizedBox(width: t.myLeft),
       SizedBox(
         width: t.mySeatW,
-        child: MySeat(client: c, g: g, size: t.avatar, director: _director),
+        child: MySeat(g: g, size: t.avatar, director: _director),
       ),
       Expanded(
         child: SizedBox.expand(
@@ -510,22 +564,30 @@ class _HandState extends State<_Hand> {
 
   /// My cards hang off the bottom of the screen: only the top 80% shows.
   static const sink = w * 1.5 * .2;
+
+  /// Cards close up, or make room, over this long.
+  static const slide = Duration(milliseconds: 240);
+
+  // cards are remembered by id: their places change as the hand does
   int? _sel; // tapped card: it rises, its left/right neighbours rise a little
+  int? _drag; // card currently being dragged
+  Offset _dragOff =
+      Offset.zero; // how far the finger has dragged the card (x right, y down)
 
   @override
   void didUpdateWidget(covariant _Hand old) {
     super.didUpdateWidget(old);
     if (widget.g.hand.length != old.g.hand.length) _sel = null;
+    if (_drag != null && !widget.director.handIds.contains(_drag)) {
+      _drag = null;
+      _dragOff = Offset.zero;
+    }
   }
-
-  int? _drag; // card currently being dragged
-  Offset _dragOff =
-      Offset.zero; // how far the finger has dragged the card (x right, y down)
 
   /// Pull a card this far toward the table to play it.
   static const playDistance = 70.0;
 
-  void _tap(int i) => setState(() => _sel = _sel == i ? null : i);
+  void _tap(int id) => setState(() => _sel = _sel == id ? null : id);
 
   /// Hand positions in display order: cards of the same color sit together
   /// (numbers first, then actions), wilds at the end. Values are indices into g.hand.
@@ -540,9 +602,7 @@ class _HandState extends State<_Hand> {
           (c.kind == 'number' ? c.num : 0);
     }
 
-    // cards still on their way are not in the hand yet (the newest come last)
-    final landed = g.hand.length - widget.director.hidden(g.you);
-    final order = [for (var i = 0; i < landed; i++) i];
+    final order = [for (var i = 0; i < g.hand.length; i++) i];
     order.sort((a, b) {
       final d = key(a).compareTo(key(b));
       return d != 0 ? d : a.compareTo(b);
@@ -550,7 +610,7 @@ class _HandState extends State<_Hand> {
     return order;
   }
 
-  void _dragEnd(int i, bool ok, Velocity v) {
+  void _dragEnd(int id, bool ok, Velocity v) {
     // Any direction toward the table counts: pulled far enough, and not downward.
     final towardTable = _dragOff.dy < -20;
     final flung = v.pixelsPerSecond.dy < -900;
@@ -559,139 +619,121 @@ class _HandState extends State<_Hand> {
     setState(() {
       _drag = null;
       _dragOff = Offset.zero;
-      _sel = play ? null : i; // a card that was not played stays highlighted
+      _sel = play ? null : id; // a card that was not played stays highlighted
     });
-    if (play) {
-      final idx = _display(widget.g)[i]; // i is a display position
-      widget.onPlay(idx, widget.director.fx.rect('card$idx'));
+    final idx = widget.director.handIds.indexOf(id);
+    if (play && idx >= 0) {
+      widget.onPlay(idx, widget.director.fx.rect('card$id'));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final g = widget.g;
+    final ids = widget.director.handIds;
     final shownOrder = _display(g);
     final n = shownOrder.length;
-    final active = g.myTurn && (g.phase == 'play' || g.phase == 'drawn');
-    final sel = _sel != null && _sel! < n ? _sel : null;
+    final sel = _sel == null
+        ? -1
+        : shownOrder.indexWhere((i) => ids[i] == _sel);
 
-    return SizedBox(
-      child: LayoutBuilder(
-        builder: (context, box) {
-          // Spread the cards like a hand: overlapped, but wide enough that the
-          // corner (number / symbol and color) of every card stays readable.
-          // a gentle fan: at most .2 rad at the ends, however big the hand
-          final perCard = n <= 1 ? 0.0 : (.4 / (n - 1)).clamp(.02, .075);
-          // the fan leans the end cards outward; keep that much free each side
-          final lean = math.min((n - 1) / 2 * perCard, .5);
-          final pad = math.max(
-            16.0,
-            w / 2 * math.cos(lean) + w * 2.4 * math.sin(lean) - w / 2 + 4,
-          );
-          // Centred under the table: overlap the cards more before giving up on
-          // the centre, and only scroll when even the whole width is too little.
-          final mid0 = widget.center;
-          final centred = 2 * math.min(mid0, box.maxWidth - mid0) - 2 * pad - w;
-          final fits = n <= 1 || centred >= (n - 1) * 28.0;
-          final room = fits ? centred : box.maxWidth - 2 * pad - w;
-          final step = n <= 1 ? 0.0 : (room / (n - 1)).clamp(28.0, w * .6);
-          final total = w + (n - 1) * step;
-          final left0 = math.max(
-            pad,
-            fits ? mid0 - total / 2 : (box.maxWidth - total) / 2,
-          );
-          final contentW = left0 + total + pad;
+    return LayoutBuilder(
+      builder: (context, box) {
+        // a gentle fan: at most .2 rad at the ends, however big the hand
+        final perCard = n <= 1 ? 0.0 : math.min(.075, .4 / (n - 1));
+        // the fan leans the end cards outward; keep that much free each side
+        final lean = math.min((n - 1) / 2 * perCard, .5);
+        final pad = math.max(
+          16.0,
+          w / 2 * math.cos(lean) + w * 2.4 * math.sin(lean) - w / 2 + 4,
+        );
+        // Centred under the table while the corners stay readable there, else
+        // the whole width. Any number of cards fits: they just overlap more.
+        final mid0 = widget.center;
+        final centred = 2 * math.min(mid0, box.maxWidth - mid0) - 2 * pad;
+        final fits = centred >= w + (n - 1) * 28.0;
+        final room = fits ? centred : box.maxWidth - 2 * pad;
+        final step = n <= 1
+            ? 0.0
+            : math.max(0.0, math.min(w * .6, (room - w) / (n - 1)));
+        final total = w + (n - 1) * step;
+        final left0 = fits ? mid0 - total / 2 : (box.maxWidth - total) / 2;
 
-          Widget cardAt(int i) {
-            final ok = active && g.playable.contains(shownOrder[i]);
-            final card = g.hand[shownOrder[i]];
-            final chosen = sel == i;
-            final near = sel != null && (i - sel).abs() == 1;
-            final mid = (n - 1) / 2;
-            // a fan: every card tilts about a point below the hand, so the
-            // cards spread outward and point up like cards held in a hand
-            final tilt = (i - mid) * perCard;
-            final dragging = _drag == i;
-            final lift = dragging
-                ? 30 - _dragOff.dy
-                : chosen
-                ? 30.0
-                : near
-                ? (ok ? 15.0 : 10.0)
-                : ok
-                ? 15.0
-                : 0.0;
-            return AnimatedPositioned(
-              key: ValueKey('h${shownOrder[i]}'),
-              duration: Duration(milliseconds: dragging ? 0 : 160),
-              curve: Curves.easeOut,
-              left: left0 + i * step + (dragging ? _dragOff.dx : 0),
-              bottom: lift - sink - widget.safeBottom,
-              width: w,
-              child: Semantics(
-                button: true,
-                enabled: ok,
-                label:
-                    '${ok ? 'Playable' : 'Card'} ${card.color} ${card.kind} ${card.kind == 'number' ? card.num : ''}',
-                excludeSemantics: true,
-                onTap: () => _tap(i),
-                child: GestureDetector(
-                  onTap: () => _tap(i),
-                  onPanStart: (_) => setState(() {
-                    _drag = i;
-                    _sel = i;
-                    _dragOff = Offset.zero;
-                  }),
-                  onPanUpdate: (d) => setState(() => _dragOff += d.delta),
-                  onPanEnd: (d) => _dragEnd(i, ok, d.velocity),
-                  onPanCancel: () => setState(() {
-                    _drag = null;
-                    _dragOff = Offset.zero;
-                  }),
-                  child: Transform.rotate(
-                    angle: chosen ? 0 : tilt,
-                    alignment: const Alignment(0, 2.2),
-                    child: _Flip(
-                      dealing: widget.director.dealing,
-                      child: KeyedSubtree(
-                        key: widget.director.fx.key('card${shownOrder[i]}'),
-                        // the warm glow marks what can be played; selecting a
-                        // card adds no light
-                        child: UnoCardView(card: card, width: w, glow: ok),
-                      ),
+        Widget cardAt(int i) {
+          final idx = shownOrder[i];
+          final id = ids[idx];
+          final ok = widget.director.glow.contains(id);
+          final card = g.hand[idx];
+          final chosen = sel == i;
+          final near = sel >= 0 && (i - sel).abs() == 1;
+          final mid = (n - 1) / 2;
+          // a fan: every card tilts about a point below the hand, so the
+          // cards spread outward and point up like cards held in a hand
+          final tilt = (i - mid) * perCard;
+          final dragging = _drag == id;
+          final lift = dragging
+              ? 30 - _dragOff.dy
+              : chosen
+              ? 30.0
+              : near
+              ? (ok ? 15.0 : 10.0)
+              : ok
+              ? 15.0
+              : 0.0;
+          return AnimatedPositioned(
+            key: ValueKey(id),
+            duration: dragging ? Duration.zero : slide,
+            curve: Curves.easeOut,
+            left: left0 + i * step + (dragging ? _dragOff.dx : 0),
+            bottom: lift - sink - widget.safeBottom,
+            width: w,
+            child: Semantics(
+              button: true,
+              enabled: ok,
+              label:
+                  '${ok ? 'Playable' : 'Card'} ${card.color} ${card.kind} ${card.kind == 'number' ? card.num : ''}',
+              excludeSemantics: true,
+              onTap: () => _tap(id),
+              child: GestureDetector(
+                onTap: () => _tap(id),
+                onPanStart: (_) => setState(() {
+                  _drag = id;
+                  _sel = id;
+                  _dragOff = Offset.zero;
+                }),
+                onPanUpdate: (d) => setState(() => _dragOff += d.delta),
+                onPanEnd: (d) => _dragEnd(id, ok, d.velocity),
+                onPanCancel: () => setState(() {
+                  _drag = null;
+                  _dragOff = Offset.zero;
+                }),
+                child: AnimatedRotation(
+                  turns: chosen ? 0 : tilt / (2 * math.pi),
+                  duration: slide,
+                  curve: Curves.easeOut,
+                  alignment: const Alignment(0, 2.2),
+                  child: _Flip(
+                    dealing: widget.director.dealing,
+                    child: KeyedSubtree(
+                      key: widget.director.fx.key('card$id'),
+                      // the warm glow marks what can be played; selecting a
+                      // card adds no light
+                      child: UnoCardView(card: card, width: w, glow: ok),
                     ),
                   ),
                 ),
               ),
-            );
-          }
-
-          // cards keep their natural stacking order: a raised card is only lifted,
-          // it never covers (or slides under) the cards next to it
-          final order = [for (var i = 0; i < n; i++) i];
-          final scrolls = contentW > box.maxWidth;
-          return ClipRect(
-            // a scrolled hand must not paint over my seat or the buttons, but
-            // lifted cards still rise out of the bar
-            clipper: const _SidesClipper(),
-            clipBehavior: scrolls && _drag == null ? Clip.hardEdge : Clip.none,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              // only scrolls for very big hands, so card drags are not stolen
-              physics: scrolls ? null : const NeverScrollableScrollPhysics(),
-              clipBehavior: Clip.none,
-              child: SizedBox(
-                width: scrolls ? contentW : box.maxWidth,
-                height: box.maxHeight,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [for (final i in order) cardAt(i)],
-                ),
-              ),
             ),
           );
-        },
-      ),
+        }
+
+        // cards keep their natural stacking order: a raised card is only lifted,
+        // it never covers (or slides under) the cards next to it
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [for (var i = 0; i < n; i++) cardAt(i)],
+        );
+      },
     );
   }
 }
@@ -742,16 +784,4 @@ class _Turn extends CustomClipper<Rect> {
 
   @override
   bool shouldReclip(_Turn old) => old.share != share;
-}
-
-/// Clips left and right only.
-class _SidesClipper extends CustomClipper<Rect> {
-  const _SidesClipper();
-
-  @override
-  Rect getClip(Size size) =>
-      Rect.fromLTRB(0, -1000, size.width, size.height + 100);
-
-  @override
-  bool shouldReclip(_SidesClipper old) => false;
 }

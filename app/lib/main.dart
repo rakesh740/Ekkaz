@@ -7,7 +7,6 @@ import 'net/client.dart';
 import 'screens/game_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/lobby_screen.dart';
-import 'screens/results_screen.dart';
 import 'theme.dart';
 
 void main() {
@@ -65,16 +64,13 @@ class _UnoAppState extends State<UnoApp> {
         listenable: client,
         builder: (context, _) {
           final g = client.game;
-          if (client.inRoom && g != null) {
-            // Once the game ends the server reports started=false, but we keep showing
-            // the results until the host starts again or someone leaves.
-            // the table stays up until the last card has been shown
-            if (g.over && !client.tableBusy) {
-              return ResultsScreen(client: client);
-            }
-            if (g.over || (client.room?.started ?? false)) {
-              return GameScreen(client: client);
-            }
+          // Once the game ends the server reports started=false, but the table
+          // stays, with the results over it, until the host starts again or
+          // someone leaves.
+          if (client.inRoom &&
+              g != null &&
+              (g.over || (client.room?.started ?? false))) {
+            return GameScreen(client: client);
           }
           if (client.inRoom) return LobbyScreen(client: client);
           return HomeScreen(client: client);
