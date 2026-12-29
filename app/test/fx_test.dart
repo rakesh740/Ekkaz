@@ -12,6 +12,10 @@ import 'package:uno_app/widgets/uno_card_view.dart';
 /// Records what would be sent to the server.
 class Spy extends GameClient {
   final acks = <int>[];
+  final plays = <String>[];
+  @override
+  void play(int idx, {String color = '', bool uno = false}) =>
+      plays.add('$idx $color');
   @override
   void fxDone(int seq) => acks.add(seq);
 }
@@ -27,6 +31,7 @@ GameState state({
   UnoCard top = const UnoCard('blue', 'number', 7),
   String color = 'blue',
   List<int> ranking = const [],
+  List<UnoCard>? hand,
 }) => GameState(
   seq: seq,
   phase: phase,
@@ -38,7 +43,9 @@ GameState state({
   catchable: -1,
   turnLeft: 45,
   turnLimit: 45,
-  hand: [for (var i = 0; i < cards[0]; i++) UnoCard('red', 'number', i % 10)],
+  hand:
+      hand ??
+      [for (var i = 0; i < cards[0]; i++) UnoCard('red', 'number', i % 10)],
   playable: [if (current == 0 && cards[0] > 0) 0],
   players: [
     for (var i = 0; i < cards.length; i++)
@@ -449,5 +456,296 @@ void main() {
         await t.pumpWidget(const SizedBox());
       }
     }
+  });
+
+  /// Seven cards, the first a +4.
+  const wild4 = UnoCard('none', 'wild4', 0);
+  final mine = [wild4, for (var i = 1; i < 7; i++) UnoCard('red', 'number', i)];
+  Finder wheels() => find.byWidgetPredicate(
+    (w) => w is CustomPaint && '${w.painter.runtimeType}' == 'WheelPainter',
+  );
+
+  testWidgets('my wild goes to the pile once and the picker fills', (t) async {
+    final semantics = t.ensureSemantics();
+    final c = await table(t, state(hand: mine));
+    await run(t);
+    final d = shown(t).director;
+    await t.drag(
+      find.bySemanticsLabel(RegExp('Playable none wild4')),
+      const Offset(0, -150),
+    );
+    await run(t, 1500);
+    expect(d.asking, isNotNull);
+    expect(c.plays, isEmpty, reason: 'no colour yet');
+    expect((inHand(), d.pile.last.card.kind), (6, 'wild4'));
+    expect(find.text('Choose a color'), findsOneWidget);
+
+    // something unrelated arrives from the server meanwhile
+    next(c, state(seq: 2, hand: mine));
+    await run(t, 500);
+    expect((inHand(), d.pile.last.card.kind), (6, 'wild4'));
+
+    await t.tap(find.bySemanticsLabel('Choose green'));
+    await t.pump();
+    expect(c.plays, ['0 green']);
+    await t.pump(const Duration(milliseconds: 500));
+    await t.pump(const Duration(milliseconds: 500));
+    // the name sits on one line inside the wheel
+    final name = t.getSize(find.text('GREEN').first);
+    expect(name.width, greaterThan(name.height * 2));
+    next(
+      c,
+      state(
+        seq: 3,
+        cards: [6, 7, 7, 7],
+        hand: mine.sublist(1),
+        current: 1,
+        pending: 4,
+        top: wild4,
+        color: 'green',
+      ),
+    );
+    for (var i = 0; i < 120; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+      expect(wheels().evaluate().length, lessThan(2), reason: 'one wheel');
+      expect(inHand(), 6, reason: 'never back in my hand');
+      expect(d.pile.where((l) => l.card.kind == 'wild4'), hasLength(1));
+      if (d.asking != null) {
+        expect(shown(t).g.color, 'blue', reason: 'old colour till it fills');
+      }
+    }
+    expect((d.busy, d.asking, shown(t).g.color), (false, null, 'green'));
+    expect(c.acks.last, 3);
+    semantics.dispose();
+  });
+
+  testWidgets('if my time runs out in the picker, it closes', (t) async {
+    final semantics = t.ensureSemantics();
+    final c = await table(t, state(hand: mine));
+    await run(t);
+    final d = shown(t).director;
+    await t.drag(
+      find.bySemanticsLabel(RegExp('Playable none wild4')),
+      const Offset(0, -150),
+    );
+    await run(t, 1500);
+    expect(d.asking, isNotNull);
+    // the server drew for me and moved on
+    next(
+      c,
+      state(
+        seq: 2,
+        cards: [8, 7, 7, 7],
+        hand: [...mine, mine.last],
+        current: 1,
+      ),
+    );
+    await run(t);
+    expect((d.asking, d.busy, inHand()), (null, false, 8));
+    expect(c.plays, isEmpty);
+    expect(d.pile.where((l) => l.card.kind == 'wild4'), isEmpty);
+    semantics.dispose();
+  });
+
+  testWidgets('the match ends: hold, winner, then the results', (t) async {
+    final c = await table(t, state(cards: [7, 1, 5, 5], current: 1));
+    await run(t);
+    final d = shown(t).director;
+    next(
+      c,
+      state(
+        seq: 2,
+        phase: 'game_over',
+        current: 1,
+        cards: [7, 0, 5, 5],
+        places: [0, 1, 0, 0],
+        ranking: [1, 2, 3, 0],
+        top: const UnoCard('blue', 'number', 3),
+      ),
+    );
+    var ms = 0, landed = -1, moment = -1, results = -1;
+    final top = d.pile.last.id;
+    while (results < 0 && ms < 8000) {
+      await t.pump(const Duration(milliseconds: 50));
+      ms += 50;
+      if (landed < 0 && d.pile.last.id != top) landed = ms;
+      if (moment < 0 && find.text('1st').evaluate().isNotEmpty) moment = ms;
+      if (find.byType(ResultsScreen).evaluate().isNotEmpty) results = ms;
+    }
+    expect(moment - landed, inInclusiveRange(400, 700), reason: 'hold');
+    expect(results - landed, inInclusiveRange(1500, 1900), reason: 'moment');
+    await run(t);
+  });
+
+  Finder marker() => find.byWidgetPredicate(
+    (w) => w is CustomPaint && '${w.painter.runtimeType}' == '_Wedge',
+  );
+
+  /// Which side of the ring the marker is on.
+  String side(WidgetTester t) {
+    final ring = t.getCenter(find.byType(RoundTable));
+    final d =
+        t.getCenter(marker()) -
+        Offset(
+          ring.dx,
+          t.getCenter(find.bySemanticsLabel(RegExp('lockwise'))).dy,
+        );
+    if (d.dy.abs() > d.dx.abs()) return d.dy > 0 ? 'down' : 'up';
+    return d.dx > 0 ? 'right' : 'left';
+  }
+
+  testWidgets('the marker slides round the way play goes', (t) async {
+    final semantics = t.ensureSemantics();
+    final c = await table(t, state());
+    expect(marker(), findsNothing, reason: 'not while dealing');
+    await run(t);
+    expect(side(t), 'down');
+    var seq = 1;
+    var cards = [7, 7, 7, 7];
+
+    /// The sides the marker is seen on as it goes to [seat]; [from] played
+    /// [top] to send it there, if given.
+    Future<List<String>> go(
+      int seat, {
+      int dir = 1,
+      int? from,
+      UnoCard top = const UnoCard('blue', 'number', 7),
+    }) async {
+      if (from != null) cards = [...cards]..[from] -= 1;
+      next(
+        c,
+        state(seq: ++seq, cards: cards, current: seat, dir: dir, top: top),
+      );
+      final seen = <String>[side(t)];
+      for (var i = 0; i < 100; i++) {
+        await t.pump(const Duration(milliseconds: 25));
+        final now = side(t);
+        if (now != seen.last) seen.add(now);
+      }
+      return seen;
+    }
+
+    expect(await go(1), ['down', 'left']);
+    expect(await go(2), ['left', 'up']);
+    expect(await go(3), ['up', 'right']);
+    expect(await go(0), ['right', 'down']);
+    expect(await go(1), ['down', 'left']);
+    // a skip goes straight past whoever lost their turn: 1 skips 2
+    expect(await go(3, from: 1, top: const UnoCard('blue', 'skip', 0)), [
+      'left',
+      'up',
+      'right',
+    ]);
+    // and after a reverse it goes round the other way
+    expect(
+      await go(2, dir: -1, from: 3, top: const UnoCard('blue', 'reverse', 0)),
+      ['right', 'up'],
+    );
+    expect(await go(1, dir: -1), ['up', 'left']);
+    expect(await go(0, dir: -1), ['left', 'down']);
+    expect(await go(3, dir: -1), ['down', 'right']);
+    next(
+      c,
+      state(
+        seq: ++seq,
+        phase: 'game_over',
+        cards: cards,
+        current: 3,
+        places: [2, 1, 3, 4],
+        ranking: [1, 0, 2, 3],
+      ),
+    );
+    await run(t);
+    expect(marker(), findsNothing, reason: 'not on the results');
+    semantics.dispose();
+  });
+
+  testWidgets('the shuffle waits for the table to fade in', (t) async {
+    await table(t, state());
+    final d = shown(t).director;
+    expect(d.fx.sprites.value, isEmpty);
+    await run(t, 400);
+    expect(d.fx.sprites.value, isNotEmpty);
+    await run(t);
+  });
+
+  testWidgets('a card from the middle of nine: the rest closes up', (t) async {
+    final nine = [for (var i = 0; i < 9; i++) UnoCard('red', 'number', i)];
+    final c = await table(t, state(cards: [9, 7, 7, 7], hand: nine));
+    await run(t);
+    final mine = find.byWidgetPredicate(
+      (w) => w is UnoCardView && w.width == 84,
+    );
+    Map<int, double> places() => {
+      for (var i = 0; i < mine.evaluate().length; i++)
+        (mine.evaluate().elementAt(i).widget as UnoCardView).card!.num: t
+            .getCenter(mine.at(i))
+            .dx,
+    };
+    var was = places();
+    next(
+      c,
+      state(
+        seq: 2,
+        cards: [8, 7, 7, 7],
+        hand: [...nine]..removeAt(4),
+        current: 1,
+        top: nine[4],
+        color: 'red',
+      ),
+    );
+    for (var i = 0; i < 60; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      final now = places();
+      for (final num in now.keys) {
+        expect((now[num]! - was[num]!).abs(), lessThan(14), reason: '$num');
+      }
+      was = now;
+    }
+    expect(was.keys, isNot(contains(4)));
+    expect(was, hasLength(8));
+    await run(t);
+  });
+
+  testWidgets('my wild as the second to last card', (t) async {
+    final semantics = t.ensureSemantics();
+    final two = [wild4, const UnoCard('red', 'number', 1)];
+    final c = await table(t, state(cards: [2, 7, 7, 7], hand: two));
+    await run(t);
+    final d = shown(t).director;
+    await t.drag(
+      find.bySemanticsLabel(RegExp('Playable none wild4')),
+      const Offset(0, -150),
+    );
+    await run(t, 1500);
+    await t.tap(find.bySemanticsLabel('Choose yellow'));
+    next(
+      c,
+      state(
+        seq: 2,
+        cards: [1, 7, 7, 7],
+        hand: two.sublist(1),
+        current: 1,
+        pending: 4,
+        top: wild4,
+        color: 'yellow',
+      ),
+    );
+    var picker = false, burst = false;
+    for (var i = 0; i < 140; i++) {
+      await t.pump(const Duration(milliseconds: 50));
+      final wheel = wheels().evaluate().isNotEmpty;
+      final eno = find
+          .byWidgetPredicate(
+            (w) => w is CustomPaint && '${w.painter.runtimeType}' == '_Rays',
+          )
+          .evaluate()
+          .isNotEmpty;
+      expect(wheel && eno, isFalse, reason: 'never two big effects');
+      picker = picker || wheel;
+      burst = burst || eno;
+    }
+    expect((picker, burst, d.busy), (true, true, false));
+    semantics.dispose();
   });
 }

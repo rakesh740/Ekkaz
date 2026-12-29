@@ -10,6 +10,7 @@ import 'fx.dart';
 import 'wheel.dart';
 
 const gold = Color(0xFFFFC53D);
+const _goldCore = Color(0xFFFFF3B0); // the bright middle of the turn trail
 const orange = Color(0xFFFF8A1F);
 
 /// The part of t that runs from [a] to [b], as 0..1.
@@ -20,6 +21,19 @@ double _part(double t, double a, double b) =>
 /// which hardly shows on white.
 Color _backing(Color c) =>
     c == Palette.lightYellow ? const Color(0xFF1A1410) : Colors.white;
+
+/// One bead of the turn trail: a pale core in a gold haze.
+Widget _spark(double size) => Container(
+  width: size,
+  height: size,
+  decoration: const BoxDecoration(
+    shape: BoxShape.circle,
+    gradient: RadialGradient(
+      colors: [_goldCore, _goldCore, gold, Color(0x00FFC53D)],
+      stops: [0, .3, .62, 1],
+    ),
+  ),
+);
 
 /// An impact: from 200% down to 100% in the first [ms] milliseconds, dipping
 /// past it before it settles.
@@ -303,20 +317,20 @@ extension Effects on Fx {
     return run(
       500,
       onTick: (t) {
-        if (t >= .6 && !arrived) {
+        if (t >= .7 && !arrived) {
           arrived = true;
           onArrive();
         }
       },
       (t) {
-        final head = Curves.easeInOut.transform(_part(t, 0, .65));
-        final pop = _part(t, .6, 1);
+        final head = Curves.easeInOut.transform(_part(t, 0, .7));
+        final pop = _part(t, .7, 1);
         return _layers([
           for (var i = 0; i < 12; i++)
             if (head - i * .035 >= 0 && pop < 1)
               _at(
                 arc(from, to.center, head - i * .035, 40),
-                _disc(26.0 - i * 1.6, gold),
+                _spark(26.0 - i * 1.6),
                 opacity: (1 - i / 12) * (1 - pop),
               ),
           if (pop > 0)
@@ -491,16 +505,17 @@ extension Effects on Fx {
     );
   }
 
-  /// A white flash, light rays and flying shards around "ENO!", which then
+  /// A soft glow, light rays and flying shards around "ENO!", which then
   /// shrinks and sticks to the avatar.
   Future<void> lastCard(Offset at, Offset avatar, double k) => run(1100, (t) {
     final go = Curves.easeInCubic.transform(_part(t, .68, 1));
-    final flash = 1 - _part(t, .02, .22);
     return _layers([
-      if (flash > 0)
-        Positioned.fill(
-          child: ColoredBox(color: Colors.white.withValues(alpha: .7 * flash)),
-        ),
+      _at(
+        at,
+        _disc(300 * k, _goldCore),
+        scale: Curves.easeOut.transform(_part(t, 0, .2)),
+        opacity: .9 * (1 - _part(t, .5, .75)),
+      ),
       _at(
         at,
         SizedBox.square(
@@ -547,21 +562,7 @@ extension Effects on Fx {
     ]),
   );
 
-  /// The view pushes in toward the winner at [at], then eases back.
-  Future<void> winningCard(Offset at) async {
-    cameraAt = at;
-    try {
-      await run(
-        800,
-        (_) => const SizedBox.shrink(),
-        onTick: (t) => camera.value = math.sin(t * math.pi),
-      );
-    } finally {
-      camera.value = 0;
-    }
-  }
-
-  /// Sparks of every colour and coins' worth of paper.
+  /// Sparks of every colour and coins' worth of paper, behind what is drawn.
   void confetti(Offset at) {
     for (final c in const [
       gold,
@@ -570,25 +571,49 @@ extension Effects on Fx {
       Color(0xFF2FA84F),
       Colors.white,
     ]) {
-      particles.burst(at, c, count: 30, speed: 420, round: false);
+      behind.burst(at, c, count: 30, speed: 420, round: false);
     }
   }
 
-  /// Confetti, and a gold "1st" medal slamming onto the winner.
-  Future<void> champion(Offset at, double k) {
-    if (!off) confetti(at);
-    return run(
-      900,
-      (t) => _layers([
-        _at(at, _disc(190 * k, gold), opacity: 1 - _part(t, .5, 1)),
-        _at(
-          at,
-          medalBadge(84 * k),
-          scale: slam(t, 900),
-          opacity: 1 - _part(t, .85, 1),
-        ),
-      ]),
-    );
+  /// The view pushes in toward the winner's [avatar] while their medal, [size]
+  /// across, slams down at [medal] with confetti flying behind it.
+  Future<void> winner(
+    Offset avatar,
+    Offset medal,
+    double size,
+    int place,
+  ) async {
+    cameraAt = avatar;
+    var thrown = false;
+    try {
+      await run(
+        1200,
+        (t) {
+          final drop = _part(t, .12, .45);
+          final fade = 1 - _part(t, .9, 1);
+          return _layers([
+            if (drop > 0) ...[
+              _at(medal, _disc(size * 2.2, gold), opacity: .8 * fade),
+              _at(
+                medal,
+                medalBadge(size, place),
+                scale: slam(drop, 400),
+                opacity: fade,
+              ),
+            ],
+          ]);
+        },
+        onTick: (t) {
+          camera.value = math.sin(t * math.pi);
+          if (t >= .15 && !thrown) {
+            thrown = true;
+            confetti(medal);
+          }
+        },
+      );
+    } finally {
+      camera.value = 0;
+    }
   }
 
   /// Coins stream from [from] into [to], then burst.
@@ -609,23 +634,48 @@ extension Effects on Fx {
   }
 }
 
-/// The gold "1st" medal.
-Widget medalBadge(double size) => Container(
-  width: size,
-  height: size,
-  alignment: Alignment.center,
-  decoration: BoxDecoration(
-    shape: BoxShape.circle,
-    gradient: const LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [Color(0xFFFFE9A0), Color(0xFFE6B52A), Color(0xFFB8860B)],
+/// The medal for [place]: gold, then silver, then bronze.
+Widget medalBadge(double size, [int place = 1]) {
+  final (colors, edge) = switch (place) {
+    1 => (
+      const [Color(0xFFFFE9A0), Color(0xFFE6B52A), Color(0xFFB8860B)],
+      const Color(0xFF8A5A00),
     ),
-    border: Border.all(color: Colors.white, width: size * .06),
-    boxShadow: const [BoxShadow(blurRadius: 8, color: Colors.black54)],
-  ),
-  child: fxText('1st', size * .34, Colors.white, edge: const Color(0xFF8A5A00)),
-);
+    2 => (
+      const [Color(0xFFF2F4F7), Color(0xFFB9BEC6), Color(0xFF80868E)],
+      const Color(0xFF4A4F57),
+    ),
+    _ => (
+      const [Color(0xFFE9B98A), Color(0xFFC07C45), Color(0xFF8A5526)],
+      const Color(0xFF5A3414),
+    ),
+  };
+  return Container(
+    width: size,
+    height: size,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: colors,
+      ),
+      border: Border.all(color: Colors.white, width: size * .06),
+      boxShadow: const [BoxShadow(blurRadius: 8, color: Colors.black54)],
+    ),
+    child: fxText(
+      switch (place) {
+        1 => '1st',
+        2 => '2nd',
+        _ => '${place}rd',
+      },
+      size * .34,
+      Colors.white,
+      edge: edge,
+    ),
+  );
+}
 
 /// The middle [share] of a card's width, as it turns over.
 class _Middle extends CustomClipper<Rect> {

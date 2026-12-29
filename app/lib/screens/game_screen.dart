@@ -37,7 +37,6 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   GameState? _preview; // results called up from the debug panel
   bool _debug = false; // the temporary effects panel
   bool _unoArmed = false; // "I will call UNO with my next play"
-  bool _askingColor = false;
 
   GameClient get c => widget.client;
 
@@ -83,40 +82,29 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  Future<void> _onPlay(int idx, Rect? from) async {
+  void _onPlay(int idx, Rect? from) {
     final card = g.hand[idx];
-    String color = '';
+    final uno = _unoArmed;
     if (card.isWild) {
-      if (_askingColor) return;
-      _askingColor = true;
-      final picked = await pickColor(context);
-      _askingColor = false;
-      if (picked == null || !mounted) return;
-      color = picked;
+      _director.playWild(
+        idx,
+        from,
+        (color) => c.play(idx, color: color, uno: uno),
+      );
+    } else {
+      _director
+        ..myPlayFrom = from
+        ..myPlayIdx = idx;
+      c.play(idx, uno: uno);
     }
-    _director
-      ..myPlayFrom = from
-      ..myPlayIdx = idx;
-    c.play(
-      idx,
-      color: color,
-      uno: _unoArmed || g.hand.length == 2 && _unoArmed,
-    );
     setState(() => _unoArmed = false);
-  }
-
-  Future<void> _startColor() async {
-    if (_askingColor) return;
-    _askingColor = true;
-    final picked = await pickColor(context);
-    _askingColor = false;
-    if (picked != null) c.chooseColor(picked);
   }
 
   @override
   Widget build(BuildContext context) {
     if (!_ready) {
       return Scaffold(
+        backgroundColor: TableBackground.night,
         body: TableBackground(dark: Palette.of(context).dark, table: false),
       );
     }
@@ -133,7 +121,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     // Prompts that need an answer from this player, shown once per state change.
     if (g.myTurn && g.phase == 'start_color' && !_director.busy) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _startColor();
+        if (mounted) _director.askStartColor(c.chooseColor);
       });
     }
 
@@ -141,6 +129,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     final safe = MediaQuery.viewPaddingOf(context);
     const barH = 48.0;
     return Scaffold(
+      backgroundColor: TableBackground.night,
       body: LayoutBuilder(
         builder: (context, box) {
           final t = TableLayout(box.biggest, safe);
@@ -151,6 +140,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
             tween: Tween(begin: 0, end: 1),
             duration: const Duration(milliseconds: 250),
             builder: (_, v, child) => Opacity(opacity: v, child: child),
+            onEnd: _director.tableShown,
             child: Stack(
               children: [
                 // the table and the hand: no input while a major effect plays
@@ -158,9 +148,17 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                   child: AbsorbPointer(
                     absorbing: _director.busy,
                     // the results are read over a blurred table
-                    child: ImageFiltered(
-                      enabled: over || _preview != null,
-                      imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: over || _preview != null ? 1 : 0),
+                      duration: _resultsFade,
+                      builder: (_, v, child) => ImageFiltered(
+                        enabled: v > 0,
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: 7 * v,
+                          sigmaY: 7 * v,
+                        ),
+                        child: child,
+                      ),
                       child: _camera(
                         Stack(
                           children: [
@@ -180,6 +178,20 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                               height: TableLayout.barH,
                               child: _bottomBar(t, me, safe),
                             ),
+                            // above the ENO button, clear of the table's rim
+                            if (g.phase == 'drawn' && g.myTurn && !me.finished)
+                              Positioned(
+                                right:
+                                    safe.right +
+                                    _Actions.margin +
+                                    (t.unoSize - _PassButton.width) / 2,
+                                bottom:
+                                    safe.bottom +
+                                    _Actions.bottom +
+                                    t.unoSize +
+                                    4,
+                                child: _PassButton(onTap: c.pass),
+                              ),
                           ],
                         ),
                       ),
@@ -199,6 +211,19 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                         : null,
                   ),
                 ),
+                if (_director.asking case final ask?)
+                  Positioned.fill(
+                    child: ColorPicker(
+                      key: ObjectKey(ask),
+                      speed: _fx.speed,
+                      onPicked: ask.pick,
+                      onFilled: ask.done,
+                      onFlood: (color) => _fx.particles.burst(
+                        box.biggest.center(Offset.zero),
+                        color,
+                      ),
+                    ),
+                  ),
                 Positioned.fill(child: FxLayer(_fx)),
                 if (_debug)
                   Positioned(
@@ -214,7 +239,15 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                     ),
                   ),
                 if (over)
-                  Positioned.fill(child: ResultsScreen(client: c))
+                  Positioned.fill(
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: _resultsFade,
+                      builder: (_, v, child) =>
+                          Opacity(opacity: v, child: child),
+                      child: ResultsScreen(client: c),
+                    ),
+                  )
                 else if (_preview != null)
                   Positioned.fill(
                     child: ResultsScreen(
@@ -230,6 +263,11 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       ),
     );
   }
+
+  /// How long the results take to come up over the table.
+  Duration get _resultsFade => _fx.off
+      ? Duration.zero
+      : Duration(milliseconds: (400 / _fx.speed).round());
 
   /// Pushes in toward the winner.
   Widget _camera(Widget child) => ValueListenableBuilder(
@@ -398,6 +436,7 @@ class _Actions extends StatelessWidget {
 
   /// Kept even when empty, so the hand does not jump when a pill appears.
   static const pillW = 84.0;
+  static const margin = 10.0, bottom = 8.0; // from the corner of the screen
 
   @override
   Widget build(BuildContext context) {
@@ -424,7 +463,7 @@ class _Actions extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.only(right: 10, bottom: 8),
+      padding: const EdgeInsets.only(right: margin, bottom: bottom),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -435,7 +474,6 @@ class _Actions extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.end,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (g.phase == 'drawn' && g.myTurn) pill('Pass', client.pass),
                 if (canCatch)
                   pill(
                     'Catch ${g.players[g.catchable].name}!',
@@ -538,13 +576,59 @@ class _Actions extends StatelessWidget {
   }
 }
 
+/// Ends my turn after drawing.
+class _PassButton extends StatelessWidget {
+  final VoidCallback onTap;
+  const _PassButton({required this.onTap});
+
+  static const width = 96.0;
+  static const _ink = Color(0xFF3A2414);
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: 'Pass',
+    excludeSemantics: true,
+    onTap: onTap,
+    child: GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: width,
+        height: 32,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF6E0),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _ink, width: 2.5),
+          boxShadow: const [
+            BoxShadow(
+              blurRadius: 6,
+              offset: Offset(0, 3),
+              color: Colors.black54,
+            ),
+          ],
+        ),
+        child: Text(
+          'Pass',
+          style: GoogleFonts.dmSans(
+            fontSize: 16,
+            height: 1,
+            fontWeight: FontWeight.w800,
+            color: _ink,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 // ---------------- hand ----------------
 
 class _Hand extends StatefulWidget {
   final GameState g;
   final Player me;
   final Director director;
-  final Future<void> Function(int idx, Rect? from) onPlay;
+  final void Function(int idx, Rect? from) onPlay;
   final double center, safeBottom;
   const _Hand({
     required this.g,

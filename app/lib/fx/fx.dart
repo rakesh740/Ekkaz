@@ -11,6 +11,7 @@ import 'package:flutter/scheduler.dart';
 class Fx {
   Fx(this.vsync) {
     particles = Particles(vsync);
+    behind = Particles(vsync);
   }
 
   final TickerProvider vsync;
@@ -20,7 +21,8 @@ class Fx {
 
   /// What is being drawn right now.
   final sprites = ValueNotifier<List<Widget>>(const []);
-  late final Particles particles;
+  late final Particles particles; // over the sprites
+  late final Particles behind; // under them
 
   /// 0..1: how far the view has pushed in toward [cameraAt].
   final camera = ValueNotifier<double>(0);
@@ -99,6 +101,7 @@ class Fx {
       c.dispose();
     }
     particles.dispose();
+    behind.dispose();
   }
 }
 
@@ -115,6 +118,7 @@ class FxLayer extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
+            CustomPaint(painter: _ParticlePainter(fx.behind)),
             ValueListenableBuilder(
               valueListenable: fx.sprites,
               builder: (_, list, _) =>

@@ -14,11 +14,15 @@ class TableBackground extends StatelessWidget {
   final bool table;
   const TableBackground({super.key, required this.dark, this.table = true});
 
+  /// What is seen until the room has been drawn.
+  static const night = Color(0xFF140E0B);
+
   @override
   Widget build(BuildContext context) => RepaintBoundary(
     child: Stack(
       fit: StackFit.expand,
       children: [
+        const ColoredBox(color: night),
         Image.asset(
           'assets/table_bg.png',
           fit: BoxFit.cover,
@@ -256,14 +260,27 @@ void _table(Canvas canvas, Size size, double k) {
 
   const rim = 15.0;
   final felt = _oval(c, a - rim * k, b - rim * k);
+  // the light on the felt is an oval too, so every edge of it is the edge color
+  final squash = (b - rim * k) / (a - rim * k);
   canvas.drawPath(
     felt,
     Paint()
       ..shader = ui.Gradient.radial(
         c,
-        a,
-        const [Color(0xFF288B50), Color(0xFF1B6C3E), Color(0xFF12512F)],
-        const [0, .6, 1],
+        a - rim * k,
+        const [
+          Color(0xFF739D30),
+          Color(0xFF69912E),
+          Color(0xFF587826),
+          Color(0xFF4A661C),
+        ],
+        const [0, .45, .8, 1],
+        TileMode.clamp,
+        (Matrix4.translationValues(
+          0,
+          c.dy * (1 - squash),
+          0,
+        )..multiply(Matrix4.diagonal3Values(1, squash, 1))).storage,
       ),
   );
   // the felt lies below the rim, which shades its edge
@@ -274,7 +291,7 @@ void _table(Canvas canvas, Size size, double k) {
     Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 9 * k
-      ..color = const Color(0x99000000)
+      ..color = const Color(0xFF2F4212)
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, 4 * k),
   );
   canvas.restore();
@@ -283,6 +300,6 @@ void _table(Canvas canvas, Size size, double k) {
     Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5 * k
-      ..color = const Color(0x4DF2E2AE),
+      ..color = const Color(0x73A9C46A),
   );
 }

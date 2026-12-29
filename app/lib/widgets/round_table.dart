@@ -14,6 +14,7 @@ import 'opponent_seat.dart';
 import 'quad_transform.dart';
 import 'table_background.dart';
 import 'table_layout.dart';
+import 'turn_marker.dart';
 import 'uno_card_view.dart';
 
 /// Seat colors, same order as the lobby so a player keeps their color.
@@ -89,21 +90,11 @@ class _RoundTableState extends State<RoundTable> {
     return {for (var i = 1; i < n; i++) (g.you + i) % n: specs[i - 1]};
   }
 
-  /// Screen position of every player's avatar, mine included.
-  Map<int, Offset> get _avatars => {
-    for (final e in _seats.entries)
-      e.key: t.map(e.value.avatar, e.value.anchor),
-    g.you: t.myAvatar,
-  };
-
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final k = t.k;
-    // the arrows are the color to be matched right now
-    final inPlay = g.color == 'none' ? Colors.white : p.unoColor(g.color);
     final seats = _seats;
-    final avatars = _avatars;
     final center = t.map(TableLayout.tableCenter, Anchor.center);
     final d = widget.director;
 
@@ -117,13 +108,24 @@ class _RoundTableState extends State<RoundTable> {
             top: center.dy - 130 * k,
             width: 260 * k,
             height: 260 * k,
-            child: Opacity(
-              opacity: .85,
-              child: RepaintBoundary(
-                child: _DirRing(clockwise: g.dir == 1, color: inPlay),
-              ),
+            child: RepaintBoundary(
+              child: _DirRing(clockwise: g.dir == 1, color: g.color),
             ),
           ),
+        Positioned.fill(
+          child: TurnMarker(
+            visible: d.marker >= 0,
+            angle: _toward(d.marker >= 0 ? d.marker : g.you),
+            clockwise: g.dir == 1,
+            center: center,
+            k: k,
+            // a playable card stands 116 px up from the bottom of the screen
+            maxY: t.screen.height - 116 - (TurnMarker.depth / 2 + 3) * k,
+            slide: d.fx.speed <= 0
+                ? Duration.zero
+                : Duration(milliseconds: (350 / d.fx.speed).round()),
+          ),
+        ),
         Positioned.fill(
           child: _Discard(
             layout: t,
@@ -146,36 +148,21 @@ class _RoundTableState extends State<RoundTable> {
             key: ValueKey('seat${e.key}'),
             child: _opponent(g.players[e.key], e.value),
           ),
-        // a small white triangle beside whoever's turn it is, pointing at them
-        if (g.current >= 0 && !g.over && !g.players[g.current].finished)
-          () {
-            final target = avatars[g.current]!;
-            final mine = g.current == g.you;
-            final spec = seats[g.current];
-            // on the side their hand leaves free: above a side seat, otherwise
-            // to the left
-            final unit = mine || spec!.facing == math.pi / 2
-                ? const Offset(-1, 0)
-                : const Offset(0, -1);
-            final size = t.avatar * (spec?.scale ?? 1);
-            final at = target + unit * (size / 2 + (mine ? 22 * k : 16));
-            return AnimatedPositioned(
-              duration: const Duration(milliseconds: 260),
-              curve: Curves.easeOut,
-              left: at.dx - 13,
-              top: at.dy - 13,
-              width: 26,
-              height: 26,
-              child: IgnorePointer(
-                child: _TurnPointer(
-                  color: inPlay,
-                  angle: math.atan2(-unit.dy, -unit.dx) + math.pi / 2,
-                ),
-              ),
-            );
-          }(),
       ],
     );
+  }
+
+  /// From the middle of the table toward [seat]'s hand.
+  double _toward(int seat) {
+    final spec = _seats[seat];
+    if (spec == null) return math.pi / 2; // mine
+    if (spec.avatar.dy == TableLayout.seatY) {
+      return spec.avatar.dx < TableLayout.centerX ? math.pi : 0;
+    }
+    final to =
+        t.map(spec.avatar, spec.anchor) -
+        t.map(TableLayout.tableCenter, Anchor.center);
+    return math.atan2(to.dy, to.dx);
   }
 
   Widget _opponent(Player pl, SeatSpec spec) {
@@ -421,7 +408,7 @@ class _BounceState extends State<_Bounce> with SingleTickerProviderStateMixin {
 /// Two arrows slowly circling the discard pile, in the direction of play.
 class _DirRing extends StatefulWidget {
   final bool clockwise;
-  final Color color;
+  final String color; // the one to be matched
   const _DirRing({required this.clockwise, required this.color});
 
   @override
@@ -438,6 +425,17 @@ class _DirRingState extends State<_DirRing> with TickerProviderStateMixin {
     duration: const Duration(milliseconds: 500),
     value: 1,
   );
+  late final AnimationController _blend = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 250),
+    value: 1,
+  );
+  late _Shades _from = _shades(widget.color), _to = _from;
+
+  _Shades get _now => (
+    Color.lerp(_from.$1, _to.$1, _blend.value)!,
+    Color.lerp(_from.$2, _to.$2, _blend.value)!,
+  );
 
   @override
   void didChangeDependencies() {
@@ -452,12 +450,18 @@ class _DirRingState extends State<_DirRing> with TickerProviderStateMixin {
         !MediaQuery.disableAnimationsOf(context)) {
       _flip.forward(from: 0);
     }
+    if (old.color != widget.color) {
+      _from = _now;
+      _to = _shades(widget.color);
+      _blend.forward(from: 0);
+    }
   }
 
   @override
   void dispose() {
     _c.dispose();
     _flip.dispose();
+    _blend.dispose();
     super.dispose();
   }
 
@@ -471,7 +475,7 @@ class _DirRingState extends State<_DirRing> with TickerProviderStateMixin {
             alignment: Alignment.center,
             transform: _onTable(box.maxWidth, _ringTilt),
             child: AnimatedBuilder(
-              animation: Listenable.merge([_c, _flip]),
+              animation: Listenable.merge([_c, _flip, _blend]),
               // mirrored at the start of a flip, it looks like the old way round
               builder: (_, _) => Transform.scale(
                 scaleX: -1 + 2 * Curves.easeInOut.transform(_flip.value),
@@ -480,7 +484,7 @@ class _DirRingState extends State<_DirRing> with TickerProviderStateMixin {
                   painter: _DirRingPainter(
                     turn: _c.value,
                     clockwise: widget.clockwise,
-                    color: widget.color,
+                    shades: _now,
                   ),
                 ),
               ),
@@ -503,43 +507,38 @@ const _ringR = 106.0;
 /// Flattens the ring's circle to the 116 x 73 ellipse of the table.
 const _ringTilt = .89;
 
-/// The side of a yellow arrow: mixing in black would turn it olive.
-const _yellowSide = Color(0xFFF2B900);
+/// An arrow's colour at its tail and at its tip.
+typedef _Shades = (Color, Color);
 
-/// A glassy arrow with some thickness: a soft glow, a darker side and a top face.
-/// [fill] colors a paint for one layer; [drop] is how far down the side reaches.
-void _solidArrow(
-  Canvas canvas,
-  Path arrow,
-  Color color,
-  double drop,
-  Paint Function(Color) fill,
-) {
-  canvas.drawPath(
-    arrow,
-    fill(color.withValues(alpha: .7))
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, drop),
-  );
-  // compare without the alpha
-  final yellow = color.withValues(alpha: 1) == Palette.lightYellow;
-  final side = fill(
-    yellow ? _yellowSide : Color.lerp(color, Colors.black, .35)!,
-  );
-  for (var d = drop; d >= 1; d -= 1) {
-    canvas.drawPath(arrow.shift(Offset(0, d)), side);
-  }
-  canvas.drawPath(arrow, fill(Color.lerp(color, Colors.white, .12)!));
-}
+_Shades _shades(String color) => switch (color) {
+  'red' => (const Color(0xFFFF2E1A), const Color(0xFFFF9A3D)),
+  'yellow' => (const Color(0xFFFFB300), const Color(0xFFFFF56B)),
+  'green' => (const Color(0xFF35E81C), const Color(0xFFD6FF4A)),
+  'blue' => (const Color(0xFF169CF0), const Color(0xFF6FF7EE)),
+  _ => (const Color(0xFFD9D9D9), const Color(0xFFFFFFFF)),
+};
 
+/// The underside of an arrow. Mixing black into yellow turns it olive, so
+/// warm colours darken toward brown.
+Color _under(Color c) =>
+    Color.lerp(c, c.r > .7 ? const Color(0xFF8A3A00) : Colors.black, .34)!;
+
+/// A glossy arrow with some thickness, lightest at its tip: a soft shadow and
+/// glow, a darker underside, a top face and a few sparkles.
 class _DirRingPainter extends CustomPainter {
   final double turn; // 0..1 around the loop
   final bool clockwise;
-  final Color color;
+  final _Shades shades;
   const _DirRingPainter({
     required this.turn,
     required this.clockwise,
-    required this.color,
+    required this.shades,
   });
+
+  static const _sweep = 2.2; // radians of arc in each tail
+  static const _headSweep = .26; // and in each head
+  static const _span = _sweep + _headSweep;
+  static const _twinkles = 18; // half-second twinkles in one turn of 9 s
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -547,53 +546,103 @@ class _DirRingPainter extends CustomPainter {
     final u = size.width / 260;
     final c = size.center(Offset.zero);
     final sign = clockwise ? 1.0 : -1.0;
-    const sweep = 2.2; // radians of arc in each tail
-    const headSweep = .26; // and in each head
     const steps = 28;
+    final (tail, tip) = shades;
 
     Offset at(double a, double r) => c + Offset(math.cos(a), math.sin(a)) * r;
 
-    for (final half in [0.0, math.pi]) {
-      final start = sign * turn * math.pi * 2 + half;
-      final neck = start + sign * sweep;
+    for (var half = 0; half < 2; half++) {
+      final start = sign * turn * math.pi * 2 + half * math.pi;
+      final neck = start + sign * _sweep;
       // the tail widens from a point to the neck of the head
       double r(int i, double side) =>
           (_ringR + side * (.5 + 4 * i / steps)) * u;
-      double a(int i) => start + sign * sweep * i / steps;
+      double a(int i) => start + sign * _sweep * i / steps;
       final arrow = Path()
         ..addPolygon([
           for (var i = 0; i <= steps; i++) at(a(i), r(i, 1)),
           at(neck, (_ringR + 13) * u), // outer barb
-          at(neck + sign * headSweep, _ringR * u), // tip
+          at(neck + sign * _headSweep, _ringR * u), // tip
           at(neck, (_ringR - 13) * u), // inner barb
           for (var i = steps; i >= 0; i--) at(a(i), r(i, -1)),
         ], true);
 
-      // fade in along the tail, whichever way round it runs
-      const span = sweep + headSweep;
-      final from = clockwise ? start : start - span;
-      Paint fill(Color col) {
-        final fade = [
-          col.withValues(alpha: 0),
-          col.withValues(alpha: col.a * .6),
-          col.withValues(alpha: col.a * .92),
+      // the colour runs from tail to tip, whichever way round that is, and
+      // only the thin end of the tail fades away
+      const margin = .2;
+      final from = (clockwise ? start : start - _span) - margin;
+      Paint fill(Color Function(Color) of, [double opacity = 1]) {
+        final colors = [
+          of(tail).withValues(alpha: 0),
+          of(Color.lerp(tail, tip, .3)!).withValues(alpha: opacity),
+          of(tip).withValues(alpha: opacity),
         ];
+        double stop(double s) => (margin + s * _span) / (_span + 2 * margin);
         return Paint()
           ..shader = SweepGradient(
-            endAngle: span + .1,
-            colors: clockwise ? fade : fade.reversed.toList(),
-            stops: clockwise ? const [0, .45, 1] : const [0, .55, 1],
-            transform: GradientRotation(from - .05),
+            endAngle: _span + 2 * margin,
+            colors: clockwise ? colors : colors.reversed.toList(),
+            stops: clockwise
+                ? [stop(0), stop(.3), stop(1)]
+                : [stop(0), stop(.7), stop(1)],
+            transform: GradientRotation(from),
           ).createShader(Rect.fromCircle(center: c, radius: (_ringR + 13) * u));
       }
 
-      _solidArrow(canvas, arrow, color, 4 * u, fill);
+      final drop = 4 * u;
+      // the shadow lands further down than it looks: the table is tipped
+      canvas.drawPath(
+        arrow.shift(Offset(0, drop + 3.5 * u)),
+        fill((_) => const Color(0xFF0E1705), .35)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2 * u),
+      );
+      canvas.drawPath(
+        arrow,
+        fill((col) => col, .5)
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 3 * u),
+      );
+      final side = fill(_under);
+      for (var d = drop; d >= 1; d -= 1) {
+        canvas.drawPath(arrow.shift(Offset(0, d)), side);
+      }
+      canvas.drawPath(arrow, fill((col) => col));
+      _sparkle(canvas, at, start, sign, half, u);
+    }
+  }
+
+  /// Six tiny stars along the front half of an arrow, each there for half a
+  /// second and then somewhere else.
+  void _sparkle(
+    Canvas canvas,
+    Offset Function(double, double) at,
+    double start,
+    double sign,
+    int half,
+    double u,
+  ) {
+    final paint = Paint()..color = const Color(0xFFFFFFE1);
+    for (var i = 0; i < 6; i++) {
+      final time = turn * _twinkles + i * .37;
+      final n = time.floor() % _twinkles;
+      final along = .5 + .5 * ((n * 31 + i * 17 + half * 7) % 29) / 29;
+      final across = ((n * 13 + i * 29 + half * 5) % 11 - 5) * 1.2;
+      final p = at(start + sign * _span * along, (_ringR + across) * u);
+      final r = 3.4 * u * math.sin((time - time.floor()) * math.pi);
+      canvas.drawPath(
+        Path()
+          ..moveTo(p.dx, p.dy - r)
+          ..quadraticBezierTo(p.dx, p.dy, p.dx + r, p.dy)
+          ..quadraticBezierTo(p.dx, p.dy, p.dx, p.dy + r)
+          ..quadraticBezierTo(p.dx, p.dy, p.dx - r, p.dy)
+          ..quadraticBezierTo(p.dx, p.dy, p.dx, p.dy - r),
+        paint,
+      );
     }
   }
 
   @override
   bool shouldRepaint(_DirRingPainter old) =>
-      old.turn != turn || old.clockwise != clockwise || old.color != color;
+      old.turn != turn || old.clockwise != clockwise || old.shades != shades;
 }
 
 /// My own seat, drawn at the left of the bottom bar.
@@ -1006,84 +1055,6 @@ class _SulkState extends State<_Sulk> with SingleTickerProviderStateMixin {
       );
     },
   );
-}
-
-/// The "whose turn" marker: a small solid arrow in the color in play, tipped onto
-/// the table like the ring, that keeps nudging toward the player.
-class _TurnPointer extends StatefulWidget {
-  final Color color;
-  final double angle; // 0 = apex up
-  const _TurnPointer({required this.color, required this.angle});
-
-  @override
-  State<_TurnPointer> createState() => _TurnPointerState();
-}
-
-class _TurnPointerState extends State<_TurnPointer>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 550),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    MediaQuery.disableAnimationsOf(context)
-        ? _c.stop()
-        : _c.repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (_, box) => Transform(
-      alignment: Alignment.center,
-      transform: _onTable(box.maxWidth, .6),
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (_, _) => CustomPaint(
-          size: box.biggest,
-          painter: _TurnArrow(
-            widget.color,
-            widget.angle,
-            5 * Curves.easeInOut.transform(_c.value),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _TurnArrow extends CustomPainter {
-  final Color color;
-  final double angle, nudge;
-  const _TurnArrow(this.color, this.angle, this.nudge);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width, h = size.height;
-    final flat = Path()
-      ..moveTo(0, -h * .45 - nudge)
-      ..lineTo(w * .46, h * .34 - nudge)
-      ..lineTo(0, h * .14 - nudge)
-      ..lineTo(-w * .46, h * .34 - nudge)
-      ..close();
-    // turned before the side is added, so the thickness always shows below
-    final turned = flat
-        .transform(Matrix4.rotationZ(angle).storage)
-        .shift(size.center(Offset.zero));
-    _solidArrow(canvas, turned, color, 6, (c) => Paint()..color = c);
-  }
-
-  @override
-  bool shouldRepaint(_TurnArrow old) =>
-      old.color != color || old.angle != angle || old.nudge != nudge;
 }
 
 /// A circular countdown: the colored arc shrinks as time runs out.

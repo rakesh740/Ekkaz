@@ -201,10 +201,10 @@ class UnoCardView extends StatelessWidget {
         borderRadius: radius,
         boxShadow: [
           if (glow)
-            BoxShadow(
-              color: p.youBorder.withValues(alpha: .9),
-              blurRadius: 10,
-              spreadRadius: 2,
+            const BoxShadow(
+              color: Color(0xFFFFE98A),
+              blurRadius: 13,
+              spreadRadius: 3,
             ),
           if (shadow)
             BoxShadow(

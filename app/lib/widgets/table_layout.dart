@@ -22,6 +22,9 @@ class SeatSpec {
   final Anchor anchor;
   final double cardWidth, scale;
 
+  /// How far above its arc the hand is held, leaving room under it.
+  final double fanLift;
+
   /// The side of the avatar the hand is on (0 is right, a quarter turn is
   /// down) and how far round it seven cards go to either side.
   final double facing, sweep;
@@ -32,6 +35,7 @@ class SeatSpec {
     required this.sweep,
     this.cardWidth = 32,
     this.scale = 1,
+    this.fanLift = 0,
   });
 
   /// From the edge of the avatar to the middle of each card.
@@ -41,13 +45,13 @@ class SeatSpec {
   // lower, inner side of the avatar
   static const _side = 30 * math.pi / 180;
   static const left = SeatSpec(
-    Offset(63, TableLayout.centerY),
+    Offset(63, TableLayout.seatY),
     Anchor.leftSeat,
     facing: 32 * math.pi / 180,
     sweep: _side,
   );
   static const right = SeatSpec(
-    Offset(637, TableLayout.centerY),
+    Offset(637, TableLayout.seatY),
     Anchor.rightSeat,
     facing: 148 * math.pi / 180,
     sweep: _side,
@@ -61,6 +65,7 @@ class SeatSpec {
     sweep: 55 * math.pi / 180,
     cardWidth: 28,
     scale: .75,
+    fanLift: 5.5,
   );
 
   /// Seats for [m] opponents, in turn order (from my left, clockwise).
@@ -79,11 +84,14 @@ class TableLayout {
   static const design = Size(700, 393);
   static const barH = 146.0; // the bar under the table: my seat + hand
   /// The one table centre: discard pile, arrows, side seats and my hand.
-  static const centerX = 350.0, centerY = 180.0;
+  static const centerX = 350.0, centerY = 183.3;
+
+  /// The side seats' height: a little above the pile's.
+  static const seatY = 180.0;
   static const tableCenter = Offset(centerX, centerY);
 
   /// The "+4" owed, beside the discard pile.
-  static const badge = Offset(420, 140);
+  static const badge = Offset(420, 143.3);
 
   final Size screen;
   final EdgeInsets safe;
@@ -101,6 +109,31 @@ class TableLayout {
   );
 
   List<Offset> quad(List<Offset> q, Anchor a) => [for (final p in q) map(p, a)];
+
+  /// A spot for something [r] px in radius, next to an avatar [half] px from
+  /// its middle to its edge, on the side toward the table and wholly on it.
+  Offset onFelt(Offset avatar, double half, double r) {
+    final mid = screen.center(Offset.zero);
+    // inside the rim of the oval that table_background.dart draws
+    final a = screen.width / 2 - 37 * k, b = screen.height / 2 - 26 * k;
+    bool on(Offset p) {
+      double out(double v) => math.pow(v.abs(), 2.6).toDouble();
+      return [Offset(r, 0), Offset(-r, 0), Offset(0, r), Offset(0, -r)].every((
+        d,
+      ) {
+        final q = p + d - mid;
+        return out(q.dx / a) + out(q.dy / b) <= 1;
+      });
+    }
+
+    final to = map(tableCenter, Anchor.center) - avatar;
+    final step = to / to.distance;
+    var at = avatar + step * (half + r + 6 * k);
+    for (var i = 0; i < 100 && !on(at); i++) {
+      at += step * 4;
+    }
+    return at;
+  }
 
   // ---- my own seat and the UNO button, both in the bottom bar ----
   double get avatar => 71 * .7 * k; // 30% under the first design

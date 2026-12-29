@@ -39,8 +39,10 @@ class OpponentSeat extends StatelessWidget {
     );
 
     final w = spec.cardWidth * t.k;
+    final held = at - Offset(0, spec.fanLift * t.k); // what the hand arcs round
     final middle =
-        at + Offset(math.cos(spec.facing), math.sin(spec.facing)) * fan.radius;
+        held +
+        Offset(math.cos(spec.facing), math.sin(spec.facing)) * fan.radius;
 
     return Stack(
       clipBehavior: Clip.none,
@@ -53,8 +55,8 @@ class OpponentSeat extends StatelessWidget {
           child: SizedBox(key: fanKey),
         ),
         Positioned(
-          left: at.dx - fan.anchor.dx,
-          top: at.dy - fan.anchor.dy,
+          left: held.dx - fan.anchor.dx,
+          top: held.dy - fan.anchor.dy,
           child: IgnorePointer(child: fan),
         ),
         Positioned(

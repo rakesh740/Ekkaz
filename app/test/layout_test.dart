@@ -205,9 +205,13 @@ void main() {
               final fan =
                   under(find.byType(OpponentFan)).single.widget as OpponentFan;
               final avatar = painted(tester, under(find.byType(Avatar)).single);
-              // the avatar is the middle of the circle the cards are on
+              // the avatar is the middle of the circle the cards are on; the
+              // top seats hold theirs a little above it
+              final side = seat.widget as OpponentSeat;
+              final middle =
+                  avatar.center - Offset(0, side.spec.fanLift * side.t.k);
               for (var i = 0; i < backs.length; i++) {
-                final d = (backs[i].center - avatar.center).distance;
+                final d = (backs[i].center - middle).distance;
                 expect(
                   d,
                   i < 7

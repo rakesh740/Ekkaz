@@ -21,6 +21,34 @@ class Landed {
   const Landed(this.id, this.card, this.angle, this.shift);
 }
 
+/// The colour picker, while it is up.
+class ColorAsk {
+  final picked = Completer<String?>(); // null: the server moved on without us
+  final filled = Completer<void>(); // the wheel has filled with the colour
+  void pick(String color) {
+    if (!picked.isCompleted) picked.complete(color);
+  }
+
+  void done() {
+    if (!filled.isCompleted) filled.complete();
+  }
+}
+
+/// A wild of mine that is on the pile before the server has heard of it.
+class _Flown {
+  final GameState before;
+  final int idx;
+  final UnoCard card;
+  const _Flown(this.before, this.idx, this.card);
+
+  /// [g] does not have my play in it yet.
+  bool waitingOn(GameState g) =>
+      g.current == g.you &&
+      g.phase == before.phase &&
+      g.hand.length == before.hand.length &&
+      g.hand[idx].sameAs(card);
+}
+
 /// Watches the game and shows what happened, one major effect at a time.
 ///
 /// The server's state is the truth and input works on it, but the table draws
@@ -75,6 +103,35 @@ class Director extends ChangeNotifier {
   /// Effects that failed and were skipped, for the tests.
   static int dropped = 0;
 
+  /// The colour picker to show, if any.
+  ColorAsk? asking;
+
+  /// A winner is being celebrated.
+  bool winning = false;
+  bool shuffling = false;
+  int _markerSeat = -1; // the newest player the turn marker has set off to
+
+  /// The seat the marker on the table points at, or -1 for no marker.
+  int get marker {
+    final v = view;
+    if (v == null || v.over || v.current < 0) return -1;
+    if (dealing || shuffling || winning || !showDiscard) return -1;
+    final s = _markerSeat >= 0 ? _markerSeat : v.current;
+    return v.players[s].finished ? -1 : s;
+  }
+
+  _Flown? _flown;
+  Timer? _flownLimit;
+  bool _wheelShown = false; // the picker has already done the wheel
+  int? _askedSeq; // the state whose first-card colour I was asked for
+
+  final _onScreen = Completer<void>();
+
+  /// The table has faded in: nothing on it moves before that.
+  void tableShown() {
+    if (!_onScreen.isCompleted) _onScreen.complete();
+  }
+
   GameState? _last; // the newest state from the server
   List<int> _lastIds = const [];
   int _nextId = 0, _landings = 0;
@@ -94,6 +151,14 @@ class Director extends ChangeNotifier {
     final events = eventsBetween(prev, g);
     final fresh = prev == null || events.any((e) => e.type == FxType.deal);
     final ids = _idsFor(prev, g, fresh);
+    final ask = asking;
+    if (ask != null && !ask.picked.isCompleted) {
+      // the clock ran out while I was picking: the server played for me
+      final stale = _flown != null
+          ? !_flown!.waitingOn(g)
+          : g.phase != 'start_color' || g.current != g.you;
+      if (stale) _takeBack(ask);
+    }
     _last = g;
     _lastIds = ids;
     if (view == null) {
@@ -140,6 +205,98 @@ class Director extends ChangeNotifier {
     ];
   }
 
+  // ---------- my wild ----------
+
+  /// My Wild: the card goes to the pile at once and stays there while I pick
+  /// the colour; [send] then tells the server.
+  void playWild(int idx, Rect? from, void Function(String color) send) {
+    final g = _last;
+    if (g == null || view == null || busy || idx >= handIds.length) return;
+    final card = view!.hand[idx];
+    final id = handIds[idx];
+    final angle = (_random.nextDouble() - .5) * .7;
+    final start = from ?? fx.rect('card$id');
+    fx.speed = reducedMotion ? 0 : client.fxSpeed;
+    _flown = _Flown(g, idx, card);
+    myPlayIdx = idx;
+    _queue.add(() async {
+      view = view!.copyWith(
+        hand: [...view!.hand]..removeAt(idx),
+        playable: const [],
+      );
+      handIds = [...handIds]..removeAt(idx);
+      glow.clear();
+      _player(g.you, cards: (c) => math.max(0, c - 1));
+      final pileAt = fx.rect('pile');
+      try {
+        if (start != null && pileAt != null) {
+          await fx.playCard(
+            card,
+            start,
+            pileAt,
+            width: 84,
+            toWidth: pileAt.width * .9,
+            angle: angle,
+          );
+        }
+      } finally {
+        _land(card, angle);
+        view = view!.copyWith(top: card);
+        _changed();
+      }
+      await _choose((color) {
+        send(color);
+        // a play that never reaches the server must not stay on the pile
+        _flownLimit = Timer(const Duration(seconds: 6), _giveUp);
+      });
+    });
+    _drain();
+  }
+
+  /// The first card was a wild and the colour is mine to pick.
+  void askStartColor(void Function(String color) send) {
+    final g = _last;
+    if (g == null || busy || asking != null || g.seq == _askedSeq) return;
+    _askedSeq = g.seq;
+    fx.speed = reducedMotion ? 0 : client.fxSpeed;
+    _queue.add(() => _choose(send));
+    _drain();
+  }
+
+  Future<void> _choose(void Function(String color) send) async {
+    final ask = asking = ColorAsk();
+    _changed();
+    final color = await ask.picked.future;
+    if (color != null) {
+      _wheelShown = true;
+      send(color);
+      await ask.filled.future;
+    }
+    if (identical(asking, ask)) asking = null;
+    _changed();
+  }
+
+  /// Shuts the picker and puts my card back, before anything newer is shown.
+  void _takeBack(ColorAsk ask) {
+    if (_flown != null && _last != null) {
+      if (pile.isNotEmpty) pile.removeLast();
+      view = _last;
+      handIds = _lastIds;
+    }
+    _flown = null;
+    myPlayIdx = null;
+    asking = null;
+    ask.picked.complete(null);
+  }
+
+  void _giveUp() {
+    if (_disposed || _flown == null || busy) return;
+    _flown = null;
+    _wheelShown = false;
+    if (pile.isNotEmpty) pile.removeLast();
+    _commit(_last!, _lastIds);
+  }
+
   /// Queues [events], then lets the whole of the newest state show.
   void play(List<FxEvent> events) {
     final g = _last;
@@ -153,7 +310,8 @@ class Director extends ChangeNotifier {
         if (e.type == FxType.skip || (e.type == FxType.draw && e.isPenalty)) {
           _sulk(e.seat);
         }
-        if (e.type == FxType.play) _land(e.card!);
+        if (e.type == FxType.play && !_landed(e)) _land(e.card!);
+        if (e.type == FxType.color) _wheelShown = false;
       }
       _commit(g, ids);
       _finish();
@@ -179,6 +337,7 @@ class Director extends ChangeNotifier {
   Future<void> _drain() async {
     busy = true;
     _changed();
+    await _onScreen.future;
     await WidgetsBinding.instance.endOfFrame; // so the widgets can be found
     while (_queue.isNotEmpty && !_disposed) {
       try {
@@ -221,13 +380,45 @@ class Director extends ChangeNotifier {
     calledLast.clear();
     showDraw = showDiscard = false;
     dealing = true;
+    _markerSeat = -1;
     _changed();
+  }
+
+  /// [e] is my wild reaching the server: the card is on the pile already.
+  bool _landed(FxEvent e) {
+    final f = _flown;
+    if (f == null || e.seat != f.before.you || !e.card!.sameAs(f.card)) {
+      return false;
+    }
+    _flown = null;
+    _flownLimit?.cancel();
+    myPlayFrom = null;
+    return true;
   }
 
   /// Everything catches up with [g].
   void _commit(GameState g, List<int> ids) {
+    winning = false;
+    final f = _flown;
+    if (f != null && f.waitingOn(g)) {
+      // an unrelated update: my wild stays where it is
+      view = g.copyWith(
+        hand: [...g.hand]..removeAt(f.idx),
+        playable: const [],
+        top: f.card,
+        players: [
+          for (final p in g.players)
+            p.seat == g.you ? p.copyWith(cards: p.cards - 1) : p,
+        ],
+      );
+      handIds = [...ids]..removeAt(f.idx);
+      glow.clear();
+      _changed();
+      return;
+    }
     view = g;
     handIds = ids;
+    _markerSeat = g.current;
     _glowFrom(g, ids);
     if (pile.isEmpty || !pile.last.card.sameAs(g.top)) _land(g.top);
     showDraw = showDiscard = true;
@@ -331,9 +522,12 @@ class Director extends ChangeNotifier {
             pile.removeRange(0, pile.length - 1);
             _changed();
           }
+          shuffling = true;
+          _changed();
           try {
             if (draw != null) await fx.shuffle(center, draw.center, 56 * k);
           } finally {
+            shuffling = false;
             showDraw = true;
             _changed();
           }
@@ -386,6 +580,7 @@ class Director extends ChangeNotifier {
           }
 
         case FxType.play:
+          if (_landed(e)) return;
           Rect? from = mine ? myPlayFrom : null;
           myPlayFrom = null;
           if (mine) {
@@ -446,6 +641,11 @@ class Director extends ChangeNotifier {
           );
 
         case FxType.color:
+          // my picker has already filled with it: no second wheel
+          if (mine && _wheelShown) {
+            _wheelShown = false;
+            return;
+          }
           await fx.wild(palette, e.color, center, k);
 
         case FxType.ring:
@@ -453,7 +653,8 @@ class Director extends ChangeNotifier {
           final turned = v.color != g.color || v.dir != g.dir;
           view = v.copyWith(color: g.color, dir: g.dir, catchable: g.catchable);
           _changed();
-          if (turned) await fx.beat(250); // long enough to be seen changing
+          // long enough to be seen changing
+          if (turned && !g.over) await fx.beat(250);
 
         case FxType.lastCard:
           try {
@@ -502,12 +703,22 @@ class Director extends ChangeNotifier {
           }
 
         case FxType.finished:
+          // the first one out, and whoever's last card ends the match
           try {
-            if (avatar != null && e.n == 1) {
-              await fx.winningCard(avatar.center);
-              await fx.champion(avatar.center, k);
+            if (avatar != null && (e.n == 1 || g.over)) {
+              winning = true;
+              _changed();
+              if (g.over) await fx.beat(400);
+              final size = 84 * k;
+              await fx.winner(
+                avatar.center,
+                t.onFelt(avatar.center, avatar.width / 2, size / 2),
+                size,
+                e.n,
+              );
             }
           } finally {
+            winning = g.over;
             _player(e.seat, place: e.n);
           }
 
@@ -522,6 +733,9 @@ class Director extends ChangeNotifier {
             arrived = true;
             _handTurn(g, ids);
           }
+          // the marker sets off with the light, and they land together
+          _markerSeat = g.current;
+          _changed();
           try {
             if (from != null && to != null) {
               await fx.turnTrail(from, to, arrive);
@@ -537,6 +751,10 @@ class Director extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     client.removeListener(_onClient);
+    _flownLimit?.cancel();
+    tableShown(); // lets a waiting queue run out
+    if (asking?.picked.isCompleted == false) asking!.picked.complete(null);
+    asking?.done();
     for (final t in _sulkTimers.values) {
       t.cancel();
     }

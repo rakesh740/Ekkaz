@@ -329,9 +329,13 @@ class _Placed extends StatelessWidget {
               ? Text(
                   'No cards left',
                   textAlign: TextAlign.center,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.visible,
                   style: GoogleFonts.dmSans(
-                    fontSize: 12,
-                    color: Colors.white70,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
                   ),
                 )
               : Stack(
