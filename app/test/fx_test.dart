@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:uno_app/fx/director.dart';
+import 'package:uno_app/fx/events.dart';
 import 'package:uno_app/net/client.dart';
 import 'package:uno_app/net/models.dart';
 import 'package:uno_app/screens/game_screen.dart';
@@ -132,21 +133,13 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('off and reduced motion report at once', (t) async {
-    for (final reduced in [false, true]) {
-      final c = await table(t, state(), reduced: reduced);
-      if (!reduced) {
-        await t.pumpWidget(const SizedBox());
-        c.fxSpeed = 0;
-        await t.pumpWidget(MaterialApp(home: GameScreen(client: c)));
-        await turned(t);
-      }
-      await t.pump();
-      expect(locked(t), isFalse);
-      expect(inHand(), 7);
-      expect(c.acks.last, 1);
-      await t.pumpWidget(const SizedBox());
-    }
+  testWidgets('reduced motion reports at once', (t) async {
+    final c = await table(t, state(), reduced: true);
+    await t.pump();
+    expect(locked(t), isFalse);
+    expect(inHand(), 7);
+    expect(c.acks.last, 1);
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('every kind of turn plays out and unlocks', (t) async {
@@ -211,19 +204,28 @@ void main() {
     );
   });
 
-  testWidgets('the debug panel runs every effect', (t) async {
+  testWidgets('every effect runs on its own', (t) async {
     await table(t, state(cards: [7, 5, 1, 9]));
     await run(t);
-    await t.tap(find.byTooltip('Effects (debug)'));
-    await t.pump();
-    final buttons = find.byType(FilledButton);
-    expect(buttons, findsNWidgets(14));
-    for (var i = 0; i < 14; i++) {
-      await t.tap(buttons.at(i));
-      await t.pump();
-      await run(t, 5000);
-      expect(locked(t), isFalse, reason: 'button $i');
-      expect(t.takeException(), isNull, reason: 'button $i');
+    for (final type in FxType.values) {
+      // on an opponent; a penalty draw and a plain one look different
+      for (final penalty in [false, if (type == FxType.draw) true]) {
+        shown(t).director.play([
+          FxEvent(
+            type,
+            seat: 1,
+            to: 2,
+            n: penalty ? 4 : 1,
+            color: 'red',
+            isPenalty: penalty,
+            card: const UnoCard('red', 'number', 5),
+          ),
+        ]);
+        await t.pump();
+        await run(t, 5000);
+        expect(locked(t), isFalse, reason: '$type');
+        expect(t.takeException(), isNull, reason: '$type');
+      }
     }
     expect(inHand(), 7);
   });

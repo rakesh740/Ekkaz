@@ -2,12 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../fx/debug_panel.dart';
 import '../fx/director.dart';
 import '../fx/fx.dart';
 import '../fx/wheel.dart';
@@ -34,8 +32,6 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   Timer? _settle; // runs while the phone turns
   bool _turned = false; // the screen is wide
   bool _ready = false; // and has stopped turning: show the table
-  GameState? _preview; // results called up from the debug panel
-  bool _debug = false; // the temporary effects panel
   bool _unoArmed = false; // "I will call UNO with my next play"
 
   GameClient get c => widget.client;
@@ -149,7 +145,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                     absorbing: _director.busy,
                     // the results are read over a blurred table
                     child: TweenAnimationBuilder<double>(
-                      tween: Tween(end: over || _preview != null ? 1 : 0),
+                      tween: Tween(end: over ? 1 : 0),
                       duration: _resultsFade,
                       builder: (_, v, child) => ImageFiltered(
                         enabled: v > 0,
@@ -203,13 +199,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                   left: safe.left,
                   right: safe.right,
                   height: barH,
-                  child: _TopBar(
-                    client: c,
-                    g: g,
-                    onDebug: kDebugMode
-                        ? () => setState(() => _debug = !_debug)
-                        : null,
-                  ),
+                  child: _TopBar(client: c, g: g),
                 ),
                 if (_director.asking case final ask?)
                   Positioned.fill(
@@ -225,19 +215,6 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                     ),
                   ),
                 Positioned.fill(child: FxLayer(_fx)),
-                if (_debug)
-                  Positioned(
-                    top: safe.top + barH,
-                    right: safe.right + 8,
-                    child: DebugPanel(
-                      director: _director,
-                      g: g,
-                      onResults: (preview) => setState(() {
-                        _debug = false;
-                        _preview = preview;
-                      }),
-                    ),
-                  ),
                 if (over)
                   Positioned.fill(
                     child: TweenAnimationBuilder<double>(
@@ -246,14 +223,6 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                       builder: (_, v, child) =>
                           Opacity(opacity: v, child: child),
                       child: ResultsScreen(client: c),
-                    ),
-                  )
-                else if (_preview != null)
-                  Positioned.fill(
-                    child: ResultsScreen(
-                      client: c,
-                      preview: _preview,
-                      onClose: () => setState(() => _preview = null),
                     ),
                   ),
               ],
@@ -328,8 +297,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 class _TopBar extends StatelessWidget {
   final GameClient client;
   final GameState g;
-  final VoidCallback? onDebug; // debug builds only
-  const _TopBar({required this.client, required this.g, this.onDebug});
+  const _TopBar({required this.client, required this.g});
 
   @override
   Widget build(BuildContext context) {
@@ -387,15 +355,6 @@ class _TopBar extends StatelessWidget {
             },
           ),
           const Spacer(),
-          if (onDebug != null)
-            IconButton(
-              icon: const Icon(
-                Icons.bug_report_outlined,
-                color: Colors.white54,
-              ),
-              tooltip: 'Effects (debug)',
-              onPressed: onDebug,
-            ),
           if (client.conn != Conn.online)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),

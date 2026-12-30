@@ -140,8 +140,4 @@ class TableLayout {
   double get myLeft => 36 * k;
   double get mySeatW => avatar + 16;
   double get unoSize => math.min(94 * k, barH - 8);
-  Offset get myAvatar => Offset(
-    safe.left + myLeft + mySeatW / 2,
-    screen.height - safe.bottom - barH / 2 - 9,
-  );
 }

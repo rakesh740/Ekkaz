@@ -146,6 +146,18 @@ func TestFullGameHumanPlusBots(t *testing.T) {
 }
 
 // A human who does nothing is played automatically when their 30s (here 2s) run out.
+// movedWithoutMe reports whether the table moved on from a turn of a player who
+// sends nothing. mine keeps the state in which that turn was last seen.
+func movedWithoutMe(mine **protocol.State, st protocol.State) bool {
+	if was := *mine; was != nil && (st.Current != st.You || len(st.Hand) != len(was.Hand) || st.Top != was.Top) {
+		return true
+	}
+	if st.Current == st.You {
+		*mine = &st
+	}
+	return false
+}
+
 func TestIdleHumanIsAutoPlayed(t *testing.T) {
 	_, url := newServer(t)
 	host := dial(t, url)
@@ -155,21 +167,19 @@ func TestIdleHumanIsAutoPlayed(t *testing.T) {
 	host.send(protocol.In{Type: "start"})
 
 	sawTimer, sawAuto := false, false
+	var mine *protocol.State
 	for !sawAuto {
 		tp, data := host.next()
 		switch tp {
 		case "state":
 			var st protocol.State
 			_ = json.Unmarshal(data, &st)
+			sawAuto = movedWithoutMe(&mine, st)
 			if st.Current == st.You && st.TurnLeft > 0 {
 				sawTimer = true
 				if st.TurnLimit != 2 {
 					t.Fatalf("turnLimit=%d want 2", st.TurnLimit)
 				}
-			}
-		case "event":
-			if strings.Contains(string(data), "ran out of time") {
-				sawAuto = true
 			}
 		case "error":
 			t.Fatalf("server error: %s", data)
@@ -348,13 +358,18 @@ func TestSilentClientIsStillAutoPlayed(t *testing.T) {
 	host.waitFor("joined")
 	host.send(protocol.In{Type: "add_bot"})
 	host.send(protocol.In{Type: "start"})
+	var mine *protocol.State
 	for {
 		tp, data := host.next()
 		if tp == "error" {
 			t.Fatalf("server error: %s", data)
 		}
-		if tp == "event" && strings.Contains(string(data), "ran out of time") {
-			return
+		if tp == "state" {
+			var st protocol.State
+			_ = json.Unmarshal(data, &st)
+			if movedWithoutMe(&mine, st) {
+				return
+			}
 		}
 	}
 }
@@ -415,4 +430,19 @@ func TestBotCatchIsNotCancelledByLaterMoves(t *testing.T) {
 		}
 	}
 	t.Fatal("no bot ever caught the player")
+}
+
+// A token on create_room used to make a room that nobody was in and nothing closed.
+func TestCreateRoomWithATokenLeavesNoEmptyRoom(t *testing.T) {
+	mgr := NewManager()
+	c := &Client{send: make(chan []byte, 16), cancel: func() {}, ip: "a"}
+	mgr.dispatch(c, protocol.In{Type: "create_room", Name: "x", Token: "stale"})
+	mgr.mu.Lock()
+	open := len(mgr.rooms)
+	mgr.mu.Unlock()
+	room := c.room.Load()
+	if open != 1 || room == nil {
+		t.Fatalf("open=%d joined=%v: want the caller in their new room", open, room != nil)
+	}
+	room.do(func() { room.close() })
 }

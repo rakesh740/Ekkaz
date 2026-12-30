@@ -21,7 +21,7 @@ func TestBotOnlyGamesAlwaysFinish(t *testing.T) {
 					t.Fatalf("n=%d seed=%d: bot %d made illegal move: %v", n, seed, p, err)
 				}
 				if v := r.CatchTarget(-1); v != -1 && ShouldCatch(rng) {
-					_, _ = r.CatchEno(r.NextSeat(v))
+					_ = r.CatchEno(r.NextSeat(v), v)
 				}
 			}
 			if r.Phase != game.PhaseOver {

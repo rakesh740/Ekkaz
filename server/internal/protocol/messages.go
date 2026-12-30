@@ -8,7 +8,7 @@ import "eno-server/internal/game"
 // In is every message a client can send. Only the fields relevant to Type are used.
 //
 //	create_room {name}            join_room {name, code, token?}
-//	add_bot   remove_bot {id}     start
+//	add_bot   remove {id}         start
 //	play_card {idx, color, eno}   draw   pass   choose_color {color}
 //	call_eno   catch_eno   leave
 //	fx_done {seq}: the animations for state seq have finished (only for clients that sent fx)
@@ -102,11 +102,6 @@ type State struct {
 	TurnLimit int      `json:"turnLimit"`       // length of a turn in seconds
 	Seq       int      `json:"seq"`             // echo it in fx_done
 	Hands     [][]Card `json:"hands,omitempty"` // everyone's, only once the game is over
-}
-
-type Event struct {
-	Type string `json:"type"` // "event"
-	Text string `json:"text"`
 }
 
 type Error struct {

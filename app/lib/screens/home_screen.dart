@@ -52,71 +52,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (err != null && mounted) _toast(err);
   }
 
-  Future<void> _settings() async {
-    final ctl = TextEditingController(text: c.serverUrl);
-    final p = Palette.of(context);
-    var speed = c.fxSpeed;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        scrollable: true,
-        backgroundColor: p.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Settings', style: displayStyle(ctx, size: 28)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Animations'),
-            const SizedBox(height: 8),
-            StatefulBuilder(
-              builder: (_, set) => SegmentedButton<double>(
-                showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 1, label: Text('1x')),
-                  ButtonSegment(value: 1.5, label: Text('1.5x')),
-                  ButtonSegment(value: 0, label: Text('Off')),
-                ],
-                selected: {speed},
-                onSelectionChanged: (v) => set(() => speed = v.first),
-              ),
-            ),
-            const SizedBox(height: 16),
-            const Text('Server address'),
-            const SizedBox(height: 6),
-            Text(
-              'Emulator: ws://10.0.2.2:8080/ws\nReal server: wss://your-app.fly.dev/ws',
-              style: GoogleFonts.dmSans(
-                fontSize: 13,
-                color: p.fg.withValues(alpha: .6),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctl,
-              autocorrect: false,
-              decoration: _fieldDecoration(p, 'ws://…'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () {
-              c.saveServer(ctl.text);
-              c.saveFxSpeed(speed);
-              Navigator.pop(ctx);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
@@ -131,18 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: IconButton(
-                        onPressed: _settings,
-                        icon: Icon(
-                          Icons.settings_outlined,
-                          color: p.fg.withValues(alpha: .7),
-                        ),
-                        tooltip: 'Settings',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 60),
                     _Fan(),
                     const SizedBox(height: 28),
                     Text(

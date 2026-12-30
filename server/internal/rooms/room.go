@@ -72,7 +72,6 @@ type Room struct {
 	turnDeadline time.Time
 	turnLeftD    time.Duration // what is left of a human's turn while the timer is stopped
 	timerGen     int           // changes whenever the turn timer is armed or stopped
-	announced    int           // how many finishers have been announced so far
 
 	botCatch map[int]int // exposed seat -> id of the bot catch decided for it
 	catchID  int
@@ -371,7 +370,6 @@ func (r *Room) handle(c *Client, in protocol.In) {
 		stats.GamesStarted.Add(1)
 		slog.Info("game started", "players", len(r.members))
 		r.round = game.NewRound(len(r.members), r.rng.Intn(len(r.members)), r.rng)
-		r.announced = 0
 		r.botCatch = map[int]int{}
 		r.turnSeq++
 		r.dealing = true
@@ -423,15 +421,9 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 		if err == nil && held == 1 && len(rd.Hands[seat]) > 1 {
 			// sent as an error because that is what the app shows as a message
 			m.client.sendError(fmt.Sprintf("Last card must be a number: you drew %d cards.", len(rd.Hands[seat])-1))
-		} else if err == nil && in.Eno && len(rd.Hands[seat]) <= 1 {
-			r.broadcastEvent(m.name + " says ENO!")
 		}
 	case "draw":
-		owed := rd.Pending
 		err = rd.Draw(seat)
-		if err == nil && owed > 0 {
-			r.broadcastEvent(fmt.Sprintf("%s drew %d cards.", m.name, owed))
-		}
 	case "pass":
 		err = rd.Pass(seat)
 	case "choose_color":
@@ -440,13 +432,12 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 		moved = false
 		if rd.Exposed(seat) {
 			rd.CallEno(seat)
-			r.broadcastEvent(m.name + " says ENO!")
 		} else {
 			err = fmt.Errorf("nothing to call")
 		}
 	case "catch_eno":
 		moved = false
-		err = r.catchEno(seat, rd.CatchTarget(seat))
+		err = rd.CatchEno(seat, rd.CatchTarget(seat))
 	default:
 		err = fmt.Errorf("unknown message %q", in.Type)
 	}
@@ -460,16 +451,6 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 	r.afterChange()
 }
 
-func (r *Room) catchEno(seat, caught int) error {
-	if err := r.round.CatchEnoOf(seat, caught); err != nil {
-		return err
-	}
-	r.broadcastEvent(fmt.Sprintf("%s caught %s without ENO! +2 cards.", r.name(seat), r.name(caught)))
-	return nil
-}
-
-func (r *Room) name(seat int) string { return r.members[seat].name }
-
 // ---------- game flow ----------
 
 // afterChange runs after anything that may have altered the table.
@@ -482,11 +463,6 @@ func (r *Room) afterChange() {
 			if !rd.Exposed(seat) {
 				delete(r.botCatch, seat)
 			}
-		}
-		for r.announced < len(rd.Finished) {
-			seat := rd.Finished[r.announced]
-			r.announced++
-			r.broadcastEvent(fmt.Sprintf("%s played their last card: %s place!", r.name(seat), ordinal(r.announced)))
 		}
 	}
 	r.hold() // arms the turn timer first, so the states below carry the countdown
@@ -540,18 +516,6 @@ func (r *Room) pauseTurnTimer() {
 	}
 }
 
-func ordinal(n int) string {
-	switch n {
-	case 1:
-		return "1st"
-	case 2:
-		return "2nd"
-	case 3:
-		return "3rd"
-	}
-	return fmt.Sprintf("%dth", n)
-}
-
 // playFor makes a move for seat p using the bot brain and marks the turn as moved on.
 func (r *Room) playFor(p int) {
 	rd := r.round
@@ -576,7 +540,6 @@ func (r *Room) autoPlay(gen int) {
 	if r.members[p].controlledByBot() {
 		return // the bot path already handles this turn
 	}
-	r.broadcastEvent(r.name(p) + " ran out of time: played automatically")
 	r.playFor(p)
 	r.afterChange()
 }
@@ -642,7 +605,7 @@ func (r *Room) scheduleCatches() {
 			}
 			for seat, m := range r.members {
 				if seat != vul && !rd.Out(seat) && m.controlledByBot() {
-					if err := r.catchEno(seat, vul); err == nil {
+					if err := rd.CatchEno(seat, vul); err == nil {
 						r.afterChange()
 					}
 					return
@@ -653,15 +616,6 @@ func (r *Room) scheduleCatches() {
 }
 
 // ---------- output ----------
-
-func (r *Room) broadcastEvent(text string) {
-	ev := protocol.Event{Type: "event", Text: text}
-	for _, m := range r.members {
-		if m.client != nil {
-			m.client.Send(ev)
-		}
-	}
-}
 
 func (r *Room) broadcastRoom() {
 	msg := protocol.Room{Type: "room", Code: r.code, Started: r.started && !r.gameOver()}

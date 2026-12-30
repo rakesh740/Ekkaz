@@ -216,7 +216,7 @@ class Director extends ChangeNotifier {
     final id = handIds[idx];
     final angle = (_random.nextDouble() - .5) * .7;
     final start = from ?? fx.rect('card$id');
-    fx.speed = reducedMotion ? 0 : client.fxSpeed;
+    fx.speed = reducedMotion ? 0 : 1;
     _flown = _Flown(g, idx, card);
     myPlayIdx = idx;
     _queue.add(() async {
@@ -258,7 +258,7 @@ class Director extends ChangeNotifier {
     final g = _last;
     if (g == null || busy || asking != null || g.seq == _askedSeq) return;
     _askedSeq = g.seq;
-    fx.speed = reducedMotion ? 0 : client.fxSpeed;
+    fx.speed = reducedMotion ? 0 : 1;
     _queue.add(() => _choose(send));
     _drain();
   }
@@ -302,7 +302,7 @@ class Director extends ChangeNotifier {
     final g = _last;
     if (g == null) return;
     final ids = _lastIds;
-    fx.speed = reducedMotion ? 0 : client.fxSpeed;
+    fx.speed = reducedMotion ? 0 : 1;
 
     if (fx.off && !busy) {
       for (final e in events) {

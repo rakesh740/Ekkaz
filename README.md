@@ -49,13 +49,13 @@ runs; closing the lid or losing the internet still ends the games.
 ## 2. Share the app
 With the server running:
 ```
-scripts/build-apk.sh local     # -> dist/eno-0.0.1-and-arm64.apk
+scripts/build-apk.sh local     # -> dist/eno-<version>-and-arm64.apk
 ```
 The APK is for 64-bit ARM phones on Android 7.0 or newer. It will not install on 32-bit phones (not
 supported yet) and leaves out Intel ones, such as Intel-based emulators or Chromebooks.
 Anyone with that file can play, from any network. The key is in `app/local.env.json` (not in git).
-With the `quick` tunnel (not `ngrok`) the address in the APK stops working at the next restart: enter the new
-one in the app's settings (gear icon), or use a fixed address.
+The server address is built into the APK and cannot be changed in the app. With the `quick` tunnel
+(not `ngrok`) it stops working at the next restart: build and share a new APK, or use a fixed address.
 
 To work on the app with an emulator, without a tunnel:
 ```

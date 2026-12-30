@@ -186,9 +186,6 @@ func (r *Round) playable(c Card) bool {
 	return top.Kind == c.Kind
 }
 
-// CanPlay reports whether c is accepted on the current top card.
-func (r *Round) CanPlay(c Card) bool { return r.playable(c) }
-
 // PlayableIdx lists the indices of cards player p could play right now (for bots and UI hints).
 func (r *Round) PlayableIdx(p int) []int {
 	var out []int
@@ -393,17 +390,8 @@ func (r *Round) unexpose(p int) {
 // anyone catches them).
 func (r *Round) CallEno(p int) { r.unexpose(p) }
 
-// CatchEno penalises the player CatchTarget names for catcher.
-func (r *Round) CatchEno(catcher int) (caught int, err error) {
-	v := r.CatchTarget(catcher)
-	if err := r.CatchEnoOf(catcher, v); err != nil {
-		return -1, err
-	}
-	return v, nil
-}
-
-// CatchEnoOf has catcher penalise v for not calling ENO.
-func (r *Round) CatchEnoOf(catcher, v int) error {
+// CatchEno has catcher penalise v for not calling ENO.
+func (r *Round) CatchEno(catcher, v int) error {
 	if r.Phase == PhaseOver {
 		return ErrWrongPhase
 	}

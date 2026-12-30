@@ -4,11 +4,11 @@ package rooms
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"log/slog"
 	mrand "math/rand"
 	"sync"
-	"time"
 
 	"eno-server/internal/gate"
 	"eno-server/internal/stats"
@@ -77,7 +77,7 @@ func (m *Manager) create() *Room {
 			break
 		}
 	}
-	r := newRoom(code, m, mrand.New(mrand.NewSource(time.Now().UnixNano())))
+	r := newRoom(code, m, mrand.New(secureSource{}))
 	m.rooms[code] = r
 	stats.Rooms.Add(1)
 	stats.RoomsCreated.Add(1)
@@ -85,6 +85,22 @@ func (m *Manager) create() *Room {
 	go r.run()
 	return r
 }
+
+// secureSource feeds math/rand from the system's secure generator. A seeded one
+// has so few states that a player could work out the deck from their own hand.
+type secureSource struct{}
+
+func (secureSource) Uint64() uint64 {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return binary.LittleEndian.Uint64(b[:])
+}
+
+func (s secureSource) Int63() int64 { return int64(s.Uint64() >> 1) }
+
+func (secureSource) Seed(int64) {}
 
 func randomCode() string {
 	b := make([]byte, codeLen)

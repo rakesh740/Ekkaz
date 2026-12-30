@@ -27,14 +27,7 @@ class ResultsScreen extends StatefulWidget {
   final GameClient client;
 
   /// Set from the debug panel, to look at the results without ending a game.
-  final GameState? preview;
-  final VoidCallback? onClose;
-  const ResultsScreen({
-    super.key,
-    required this.client,
-    this.preview,
-    this.onClose,
-  });
+  const ResultsScreen({super.key, required this.client});
 
   @override
   State<ResultsScreen> createState() => _ResultsScreenState();
@@ -58,7 +51,7 @@ class _ResultsScreenState extends State<ResultsScreen>
 
   static final _dark = buildTheme(Brightness.dark);
 
-  GameState get g => widget.preview ?? widget.client.game!;
+  GameState get g => widget.client.game!;
 
   /// The first two win (with two players, only the first): the game ends there.
   bool get _won {
@@ -69,9 +62,7 @@ class _ResultsScreenState extends State<ResultsScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _fx.speed = MediaQuery.disableAnimationsOf(context)
-        ? 0
-        : widget.client.fxSpeed;
+    _fx.speed = MediaQuery.disableAnimationsOf(context) ? 0 : 1;
     if (_started) return;
     _started = true;
     if (_fx.off) {
@@ -195,10 +186,10 @@ class _ResultsScreenState extends State<ResultsScreen>
       SizedBox(
         width: 170,
         child: Pill(
-          widget.onClose == null ? 'Leave' : 'Close',
+          'Leave',
           primary: false,
           height: 46,
-          onTap: widget.onClose ?? widget.client.leave,
+          onTap: widget.client.leave,
         ),
       ),
       const SizedBox(width: 14),

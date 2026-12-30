@@ -30,6 +30,15 @@ func setup(top Card, current int, hands ...[]Card) *Round {
 	return r
 }
 
+// catchLatest has catcher catch whoever the table would offer them.
+func catchLatest(r *Round, catcher int) (int, error) {
+	v := r.CatchTarget(catcher)
+	if err := r.CatchEno(catcher, v); err != nil {
+		return -1, err
+	}
+	return v, nil
+}
+
 func TestDeck(t *testing.T) {
 	d := NewDeck()
 	if len(d) != 108 {
@@ -254,10 +263,10 @@ func TestEnoCatch(t *testing.T) {
 	if !r.Exposed(0) {
 		t.Fatal("player 0 should be catchable")
 	}
-	if _, err := r.CatchEno(0); err == nil {
+	if _, err := catchLatest(r, 0); err == nil {
 		t.Fatal("cannot catch yourself")
 	}
-	who, err := r.CatchEno(2)
+	who, err := catchLatest(r, 2)
 	if err != nil || who != 0 || len(r.Hands[0]) != 3 {
 		t.Fatalf("who=%d err=%v hand=%d", who, err, len(r.Hands[0]))
 	}
@@ -275,7 +284,7 @@ func TestEnoLateCallSaves(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 1), num(Red, 2)}, []Card{num(Green, 1), num(Green, 2)})
 	_ = r.PlayCard(0, 0, NoColor, false)
 	r.CallEno(0)
-	if _, err := r.CatchEno(1); err == nil {
+	if _, err := catchLatest(r, 1); err == nil {
 		t.Fatal("late call should protect the player")
 	}
 }
@@ -285,10 +294,10 @@ func TestEnoCatchSurvivesLaterTurns(t *testing.T) {
 	_ = r.PlayCard(0, 0, NoColor, false)
 	_ = r.Draw(1)
 	_ = r.Draw(2)
-	if who, err := r.CatchEno(2); err != nil || who != 0 || len(r.Hands[0]) != 3 {
+	if who, err := catchLatest(r, 2); err != nil || who != 0 || len(r.Hands[0]) != 3 {
 		t.Fatalf("who=%d err=%v hand=%d", who, err, len(r.Hands[0]))
 	}
-	if _, err := r.CatchEno(1); err == nil {
+	if _, err := catchLatest(r, 1); err == nil {
 		t.Fatal("cannot be caught twice")
 	}
 }
@@ -298,7 +307,7 @@ func TestEnoLateCallAfterLaterTurns(t *testing.T) {
 	_ = r.PlayCard(0, 0, NoColor, false)
 	_ = r.Draw(1)
 	r.CallEno(0)
-	if _, err := r.CatchEno(1); err == nil {
+	if _, err := catchLatest(r, 1); err == nil {
 		t.Fatal("late call should protect the player")
 	}
 }
@@ -322,10 +331,10 @@ func TestSeveralExposedPlayers(t *testing.T) {
 			t.Fatalf("viewer %d sees %d want %d", viewer, got, want)
 		}
 	}
-	if who, _ := r.CatchEno(2); who != 1 {
+	if who, _ := catchLatest(r, 2); who != 1 {
 		t.Fatalf("caught %d want 1", who)
 	}
-	if who, _ := r.CatchEno(2); who != 0 {
+	if who, _ := catchLatest(r, 2); who != 0 {
 		t.Fatalf("caught %d want 0", who)
 	}
 }
@@ -520,7 +529,7 @@ func randomPlayout(t *testing.T, n int, seed int64) {
 				err = r.Draw(p)
 			}
 			if rng.Intn(4) == 0 {
-				_, _ = r.CatchEno((p + 1) % n)
+				_, _ = catchLatest(r, (p+1)%n)
 			}
 		}
 		if err != nil {

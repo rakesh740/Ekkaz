@@ -12,7 +12,9 @@ void main() {
     tester.view.devicePixelRatio = 2.625;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(MaterialApp(home: HomeScreen(client: GameClient())));
+    await tester.pumpWidget(
+      MaterialApp(home: HomeScreen(client: GameClient())),
+    );
     await tester.ensureVisible(find.text('Join with code'));
     await tester.tap(find.text('Join with code'));
     await tester.pump();

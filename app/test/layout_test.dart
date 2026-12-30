@@ -44,13 +44,21 @@ void expectStanding(Element e, String reason) {
 
 Rect union(Iterable<Rect> r) => r.reduce((a, b) => a.expandToInclude(b));
 
+/// The app without animations: these check where things come to rest.
+MaterialApp still(Widget home, {Key? key}) => MaterialApp(
+  key: key,
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(disableAnimations: true),
+    child: child!,
+  ),
+  home: home,
+);
+
 GameClient client(int opponents, int cards, int mine) {
   const names = ['Rakesh', 'Robo', 'Pixel', 'Turbo', 'Nova', 'Byte'];
   const colors = ['red', 'yellow', 'green', 'blue'];
   return GameClient()
     ..conn = Conn.online
-    ..fxSpeed =
-        0 // these check where things come to rest
     ..game = GameState(
       phase: 'play',
       you: 0,
@@ -97,9 +105,7 @@ void main() {
         return null;
       },
     );
-    await tester.pumpWidget(
-      MaterialApp(home: GameScreen(client: client(4, 7, 7))),
-    );
+    await tester.pumpWidget(still(GameScreen(client: client(4, 7, 7))));
     expect(asked.last, [
       'DeviceOrientation.landscapeLeft',
       'DeviceOrientation.landscapeRight',
@@ -143,9 +149,7 @@ void main() {
         expect(tester.takeException(), isNull, reason: '$screen at $size');
       }
       // the table gets one portrait frame or so while the phone turns
-      await tester.pumpWidget(
-        MaterialApp(home: GameScreen(client: client(5, 7, 7))),
-      );
+      await tester.pumpWidget(still(GameScreen(client: client(5, 7, 7))));
       await tester.pump(const Duration(seconds: 3));
       expect(tester.takeException(), isNull, reason: 'table at $size');
       await tester.pumpWidget(const SizedBox());
@@ -165,9 +169,9 @@ void main() {
         for (final cards in [1, 7, 8, 20]) {
           for (final mine in [1, 7, 15]) {
             await tester.pumpWidget(
-              MaterialApp(
+              still(
                 key: ValueKey('$opp-$cards-$mine'),
-                home: GameScreen(client: client(opp, cards, mine)),
+                GameScreen(client: client(opp, cards, mine)),
               ),
             );
             await tester.pump(const Duration(seconds: 3)); // let the deal end

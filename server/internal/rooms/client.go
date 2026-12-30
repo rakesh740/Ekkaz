@@ -138,6 +138,9 @@ func (m *Manager) dispatch(c *Client, in protocol.In) {
 			c.sendError("server is full, try again later")
 			return
 		}
+		// a token belongs to an old seat: in a new room it would be refused, and
+		// the room would be left open with nobody in it
+		in.Token = ""
 		room.call(func() { room.join(c, in) })
 	case "join_room":
 		if c.room.Load() != nil {

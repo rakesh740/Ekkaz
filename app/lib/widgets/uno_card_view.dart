@@ -9,7 +9,6 @@ class UnoCardView extends StatelessWidget {
   final UnoCard? card;
   final bool back;
   final double width;
-  final bool dimmed;
   final bool glow; // a playable card in my hand
   final bool shadow; // off for cards buried in a stack, or they pile up
   final Color edge; // the border
@@ -18,7 +17,6 @@ class UnoCardView extends StatelessWidget {
     this.card,
     this.back = false,
     this.width = 64,
-    this.dimmed = false,
     this.glow = false,
     this.shadow = true,
     this.edge = Colors.white,
@@ -215,27 +213,6 @@ class UnoCardView extends StatelessWidget {
         ],
       ),
       child: face,
-    );
-  }
-}
-
-/// A round swatch showing a color (used for the "current color" indicator and the picker).
-class ColorDot extends StatelessWidget {
-  final String color;
-  final double size;
-  const ColorDot(this.color, {super.key, this.size = 28});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: p.unoColor(color),
-        shape: BoxShape.circle,
-        border: Border.all(color: p.fg.withValues(alpha: .25), width: 2),
-      ),
     );
   }
 }

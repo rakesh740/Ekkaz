@@ -1,2 +1,6 @@
 fly.toml
 Dockerfile
+# local settings and logs (which hold players' addresses) stay on this machine
+config
+logs
+bin

@@ -34,18 +34,12 @@ class GameClient extends ChangeNotifier {
   int _retries = 0;
 
   Conn conn = Conn.offline;
-  String serverUrl = defaultServer;
   String name = '';
-
-  /// How fast the table animates: 1, 1.5, or 0 for off.
-  double fxSpeed = 1;
 
   // session
   String? code, token, youId;
   RoomInfo? room;
   GameState? game;
-  int stateSeq =
-      0; // bumps on every state message; lets the UI restart the turn countdown
 
   // transient messages for the UI (snackbars)
   final events = StreamController<String>.broadcast();
@@ -59,9 +53,6 @@ class GameClient extends ChangeNotifier {
   Future<void> loadPrefs() async {
     final p = await SharedPreferences.getInstance();
     name = p.getString('name') ?? '';
-    final saved = p.getString('server');
-    serverUrl = saved != null && serverAllowed(saved) ? saved : defaultServer;
-    fxSpeed = p.getDouble('fxSpeed') ?? 1;
     notifyListeners();
   }
 
@@ -70,28 +61,12 @@ class GameClient extends ChangeNotifier {
     (await SharedPreferences.getInstance()).setString('name', name);
   }
 
-  Future<void> saveServer(String url) async {
-    serverUrl = url.trim().isEmpty ? defaultServer : url.trim();
-    final p = await SharedPreferences.getInstance();
-    // only a changed address is remembered, so an update can move the default
-    serverUrl == defaultServer
-        ? p.remove('server')
-        : p.setString('server', serverUrl);
-    notifyListeners();
-  }
-
-  Future<void> saveFxSpeed(double v) async {
-    fxSpeed = v;
-    (await SharedPreferences.getInstance()).setDouble('fxSpeed', v);
-    notifyListeners();
-  }
-
   // ---------- connection ----------
 
   Future<WebSocketChannel> _connect() async {
-    if (!serverAllowed(serverUrl)) throw StateError('unencrypted server');
+    if (!serverAllowed(defaultServer)) throw StateError('unencrypted server');
     final ch = IOWebSocketChannel.connect(
-      Uri.parse(serverUrl),
+      Uri.parse(defaultServer),
       headers: {if (appKey.isNotEmpty) 'X-ENO-Key': appKey},
     );
     await ch.ready.timeout(const Duration(seconds: 6));
@@ -202,9 +177,6 @@ class GameClient extends ChangeNotifier {
         room = RoomInfo.fromJson(m);
       case 'state':
         game = GameState.fromJson(m);
-        stateSeq++;
-      case 'event':
-        break; // play-by-play ("Sam drew a card") is shown on the table, not as a toast
       case 'error':
         final msg = m['message'] as String;
         if (msg == 'seat no longer available' ||

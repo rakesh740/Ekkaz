@@ -152,8 +152,6 @@ class Particles extends ChangeNotifier {
   Duration _last = Duration.zero;
   int _next = 0;
 
-  int get alive => _pool.where((p) => p.age < p.life).length;
-
   /// [count] sparks (or coins, if not [round]) thrown out from [at].
   void burst(
     Offset at,
