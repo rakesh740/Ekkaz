@@ -30,6 +30,14 @@ android {
         versionName = flutter.versionName
     }
 
+    // Compress the native code inside the APK: a much smaller file to send, at the
+    // cost of some more space once installed.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

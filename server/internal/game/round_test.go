@@ -160,7 +160,22 @@ func TestDraw2StacksOnDraw2(t *testing.T) {
 	}
 }
 
-func TestWild4StacksOnlyOnWild4(t *testing.T) {
+func TestWild4StacksOnDraw2(t *testing.T) {
+	r := setup(num(Red, 5), 0, []Card{act(Red, Draw2), num(Red, 1)}, []Card{wild4, num(Green, 4)}, []Card{act(Green, Draw2), wild4})
+	_ = r.PlayCard(0, 0, NoColor, false)
+	if err := r.PlayCard(1, 0, Green, false); err != nil {
+		t.Fatal("+4 on a pending +2 should be legal:", err)
+	}
+	if r.Pending != 6 || r.Current != 2 || r.Color != Green {
+		t.Fatalf("pending=%d current=%d color=%s", r.Pending, r.Current, r.Color)
+	}
+	// once a +4 is on top, a +2 no longer answers it
+	if idx := r.PlayableIdx(2); len(idx) != 1 || r.Hands[2][idx[0]].Kind != Wild4 {
+		t.Fatalf("only +4 should be playable, got %v", idx)
+	}
+}
+
+func TestOnlyWild4StacksOnWild4(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{wild4, num(Green, 3)}, []Card{wild4, act(Green, Draw2), wild}, []Card{num(Green, 2)})
 	_ = r.PlayCard(0, 0, Blue, false)
 	if r.Pending != 4 || r.Current != 1 || r.Color != Blue {
@@ -365,18 +380,6 @@ func TestReverseActsLikeSkipWhenTwoActiveLeft(t *testing.T) {
 	}
 }
 
-func TestLastCardDraw2VictimStillDraws(t *testing.T) {
-	r := setup(num(Red, 5), 0, []Card{act(Red, Draw2)}, []Card{num(Green, 7)}, []Card{num(Green, 1)})
-	_ = r.PlayCard(0, 0, NoColor, false)
-	_ = r.Draw(1)
-	if len(r.Hands[1]) != 3 {
-		t.Fatalf("victim should have drawn 2, has %d", len(r.Hands[1]))
-	}
-	if r.Phase == PhaseOver || r.Current != 2 {
-		t.Fatalf("3 players, one finisher: game goes on with seat 2 (phase=%d current=%d)", r.Phase, r.Current)
-	}
-}
-
 func TestDeckReshuffle(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Green, 1)}, []Card{num(Green, 2)})
 	r.DrawPile = nil
@@ -491,5 +494,42 @@ func TestRandomPlayoutsAlwaysFinish(t *testing.T) {
 		for seed := int64(0); seed < 300; seed++ {
 			randomPlayout(t, n, seed)
 		}
+	}
+}
+
+func TestThrowingSpecialAsLastCardCostsTwo(t *testing.T) {
+	for _, last := range []Card{act(Red, Draw2), act(Red, Skip), act(Red, Reverse), wild, wild4} {
+		r := setup(num(Red, 5), 0, []Card{last}, []Card{num(Green, 1)}, []Card{num(Green, 2)})
+		if err := r.PlayCard(0, 0, Blue, false); err != nil {
+			t.Fatal(last.Kind, err)
+		}
+		if len(r.Hands[0]) != 3 || r.Hands[0][0] != last || len(r.Discard) != 1 {
+			t.Fatalf("%v: hand=%v discards=%d", last.Kind, r.Hands[0], len(r.Discard))
+		}
+		if r.Current != 1 || r.Color != Red || r.Pending != 0 || len(r.Finished) != 0 {
+			t.Fatalf("%v: current=%d color=%s pending=%d finished=%v", last.Kind, r.Current, r.Color, r.Pending, r.Finished)
+		}
+	}
+}
+
+func TestDrawingWithSpecialLastCardHasNoPenalty(t *testing.T) {
+	r := setup(num(Red, 5), 0, []Card{act(Green, Skip)}, []Card{num(Green, 1)})
+	if err := r.Draw(0); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Hands[0]) != 2 {
+		t.Fatalf("hand=%d want 2", len(r.Hands[0]))
+	}
+}
+
+func TestThrowingSpecialAsLastCardOnPendingDraw(t *testing.T) {
+	r := setup(num(Red, 5), 0, []Card{act(Red, Draw2), num(Red, 1)}, []Card{wild4}, []Card{num(Green, 2)})
+	_ = r.PlayCard(0, 0, NoColor, false)
+	if err := r.PlayCard(1, 0, Blue, false); err != nil {
+		t.Fatal(err)
+	}
+	// the two owed, plus two for the throw
+	if len(r.Hands[1]) != 5 || r.Pending != 0 || r.Current != 2 {
+		t.Fatalf("hand=%d pending=%d current=%d want 5, 0, 2", len(r.Hands[1]), r.Pending, r.Current)
 	}
 }

@@ -41,7 +41,8 @@ func Decide(r *game.Round, p int, rng *rand.Rand) Move {
 
 	default: // PhasePlay
 		idx := r.PlayableIdx(p)
-		if len(idx) == 0 {
+		// throwing a special card as the last one costs two, drawing costs one
+		if len(idx) == 0 || (len(hand) == 1 && hand[0].Kind != game.Number) {
 			return Move{Kind: ActDraw}
 		}
 		return playMove(r, p, pick(r, p, idx), rng)
@@ -73,6 +74,13 @@ func pick(r *game.Round, p int, idx []int) int {
 	next := r.NextSeat(p)
 	nextLow := len(r.Hands[next]) <= 2
 
+	numbers := 0
+	for _, c := range hand {
+		if c.Kind == game.Number {
+			numbers++
+		}
+	}
+
 	best, bestScore := idx[0], -1
 	for _, i := range idx {
 		c := hand[i]
@@ -86,6 +94,11 @@ func pick(r *game.Round, p int, idx []int) int {
 		case game.Skip, game.Draw2, game.Reverse:
 			if nextLow {
 				score += 100
+			}
+		case game.Number:
+			// only a number card can go out, so hold on to the last one
+			if numbers == 1 && len(idx) > 1 {
+				score = 0
 			}
 		}
 		if score > bestScore {

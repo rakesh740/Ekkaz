@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -10,7 +11,17 @@ import (
 	"github.com/coder/websocket"
 
 	"eno-server/internal/protocol"
+	"eno-server/internal/stats"
 )
+
+// What one connection may send. The app sends a few messages per turn.
+const (
+	msgPerSecond = 10
+	msgBurst     = 40
+)
+
+// joinWait is how long a new connection has to get into a room before it is dropped.
+var joinWait = 20 * time.Second
 
 // Client is one WebSocket connection. All writes go through the send channel.
 type Client struct {
@@ -18,6 +29,7 @@ type Client struct {
 	send   chan []byte
 	cancel context.CancelFunc
 	room   atomic.Pointer[Room] // set once the client has joined a room
+	ip     string               // what per-address limits are counted against
 }
 
 // Send queues a message. If the client is too slow to keep up it is dropped.
@@ -62,11 +74,17 @@ func (c *Client) writeLoop(ctx context.Context) {
 	}
 }
 
-// Serve runs a connection until it closes.
-func (m *Manager) Serve(parent context.Context, conn *websocket.Conn) {
+// Serve runs a connection until it closes. ip identifies the caller for limits.
+func (m *Manager) Serve(parent context.Context, conn *websocket.Conn, ip string) {
 	ctx, cancel := context.WithCancel(parent)
-	c := &Client{conn: conn, send: make(chan []byte, 64), cancel: cancel}
+	c := &Client{conn: conn, send: make(chan []byte, 64), cancel: cancel, ip: ip}
 	conn.SetReadLimit(4096)
+	idle := time.AfterFunc(joinWait, func() {
+		if c.room.Load() == nil {
+			cancel()
+		}
+	})
+	defer idle.Stop()
 	go c.writeLoop(ctx)
 	defer func() {
 		cancel()
@@ -76,9 +94,19 @@ func (m *Manager) Serve(parent context.Context, conn *websocket.Conn) {
 		}
 	}()
 
+	tokens, last := float64(msgBurst), time.Now()
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
+			return
+		}
+		stats.Messages.Add(1)
+		now := time.Now()
+		tokens, last = min(msgBurst, tokens+now.Sub(last).Seconds()*msgPerSecond), now
+		if tokens--; tokens < 0 {
+			stats.DroppedFlood.Add(1)
+			slog.Warn("connection dropped", "reason", "flood", "ip", c.ip)
+			conn.Close(websocket.StatusPolicyViolation, "too many messages")
 			return
 		}
 		var in protocol.In
@@ -99,19 +127,36 @@ func (m *Manager) dispatch(c *Client, in protocol.In) {
 			c.sendError("already in a room")
 			return
 		}
+		if !m.creates.Allow(c.ip) {
+			stats.RejectedRate.Add(1)
+			c.sendError("too many rooms, wait a minute")
+			return
+		}
 		room := m.create()
-		room.do(func() { room.join(c, in) })
+		if room == nil {
+			stats.RejectedCapacity.Add(1)
+			c.sendError("server is full, try again later")
+			return
+		}
+		room.call(func() { room.join(c, in) })
 	case "join_room":
 		if c.room.Load() != nil {
 			c.sendError("already in a room")
 			return
 		}
+		if !m.misses.Has(c.ip) {
+			stats.RejectedRate.Add(1)
+			c.sendError("too many wrong codes, wait a minute")
+			return
+		}
 		room := m.get(strings.ToUpper(strings.TrimSpace(in.Code)))
 		if room == nil {
+			m.misses.Allow(c.ip)
+			stats.FailedJoins.Add(1)
 			c.sendError("room not found")
 			return
 		}
-		room.do(func() { room.join(c, in) })
+		room.call(func() { room.join(c, in) })
 	default:
 		room := c.room.Load()
 		if room == nil {

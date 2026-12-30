@@ -2,14 +2,18 @@ package rooms
 
 import (
 	"fmt"
+	"log/slog"
 	"math"
 	"math/rand"
+	"runtime/debug"
 	"strings"
 	"time"
+	"unicode"
 
 	"eno-server/internal/bots"
 	"eno-server/internal/game"
 	"eno-server/internal/protocol"
+	"eno-server/internal/stats"
 )
 
 const (
@@ -83,10 +87,43 @@ func (r *Room) run() {
 	for {
 		select {
 		case f := <-r.inbox:
-			f()
+			r.safely(f)
 		case <-r.quit:
 			return
 		}
+	}
+}
+
+// safely runs one piece of work. A panic here would otherwise take down every
+// room on the server, so it costs only this room.
+func (r *Room) safely(f func()) {
+	defer func() {
+		if p := recover(); p != nil {
+			stats.Panics.Add(1)
+			slog.Error("room panic", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+			for _, m := range r.members {
+				if m.client != nil {
+					m.client.sendError("room closed")
+				}
+			}
+			r.close()
+		}
+	}()
+	f()
+}
+
+// call is do, but returns only once the work has run (or the room has closed).
+// Joining uses it, so a connection cannot start a second join before the first
+// has been recorded.
+func (r *Room) call(f func()) {
+	done := make(chan struct{})
+	r.do(func() {
+		defer close(done)
+		f()
+	})
+	select {
+	case <-done:
+	case <-r.quit:
 	}
 }
 
@@ -105,7 +142,13 @@ func (r *Room) after(d time.Duration, f func()) {
 // ---------- membership ----------
 
 func cleanName(s string) string {
-	s = strings.TrimSpace(s)
+	// control and invisible formatting characters can spoof or break other players' screens
+	s = strings.TrimSpace(strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) || unicode.Is(unicode.Bidi_Control, c) {
+			return -1
+		}
+		return c
+	}, s))
 	if rs := []rune(s); len(rs) > 16 {
 		s = string(rs[:16])
 	}
@@ -169,7 +212,7 @@ func (r *Room) join(c *Client, in protocol.In) {
 		c.sendError("room is full")
 		return
 	}
-	m := &member{id: randomHex(3), token: randomHex(8), name: cleanName(in.Name), client: c, fx: in.Fx}
+	m := &member{id: randomHex(3), token: randomHex(16), name: cleanName(in.Name), client: c, fx: in.Fx}
 	r.members = append(r.members, m)
 	if r.hostID == "" {
 		r.hostID = m.id
@@ -322,6 +365,8 @@ func (r *Room) handle(c *Client, in protocol.In) {
 			return
 		}
 		r.started = true
+		stats.GamesStarted.Add(1)
+		slog.Info("game started", "players", len(r.members))
 		r.round = game.NewRound(len(r.members), r.rng.Intn(len(r.members)), r.rng)
 		r.announced = 0
 		r.turnSeq++
@@ -369,8 +414,12 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 	moved := true // did this action change whose turn it is?
 	switch in.Type {
 	case "play_card":
+		held := len(rd.Hands[seat])
 		err = rd.PlayCard(seat, in.Idx, protocol.ParseColor(in.Color), in.Eno)
-		if err == nil && in.Eno && len(rd.Hands[seat]) <= 1 {
+		if err == nil && held == 1 && len(rd.Hands[seat]) > 1 {
+			// sent as an error because that is what the app shows as a message
+			m.client.sendError(fmt.Sprintf("Last card must be a number: you drew %d cards.", len(rd.Hands[seat])-1))
+		} else if err == nil && in.Eno && len(rd.Hands[seat]) <= 1 {
 			r.broadcastEvent(m.name + " says ENO!")
 		}
 	case "draw":

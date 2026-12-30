@@ -4,3 +4,10 @@ backup-*/
 recordings/
 # Finder
 .DS_Store
+# the app key and server address
+app/release.env.json
+app/local.env.json
+# built APKs, server binary and local logs
+dist/
+server/bin/
+server/logs/

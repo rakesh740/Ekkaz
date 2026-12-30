@@ -48,8 +48,9 @@ type Round struct {
 	Ranking []int
 
 	// Pending is the number of cards the current player must draw unless they stack:
-	// a Draw Two can only be answered with another Draw Two, a Wild +4 with another
-	// Wild +4. PendingKind says which. Pending == 0 means nothing is stacked.
+	// a Draw Two can be answered with a Draw Two or a Wild +4, a Wild +4 only with
+	// another Wild +4. PendingKind is the last one played. Pending == 0 means nothing
+	// is stacked.
 	Pending     int
 	PendingKind Kind
 
@@ -167,7 +168,8 @@ func (r *Round) draw(p, k int) {
 // playable reports whether c may be played on the current top card / color.
 func (r *Round) playable(c Card) bool {
 	if r.Pending > 0 {
-		return c.Kind == r.PendingKind // stacking: +2 on +2, +4 on +4, nothing else
+		// stacking: +2 on +2, +4 on +2 or +4, nothing else
+		return c.Kind == Wild4 || c.Kind == r.PendingKind
 	}
 	if c.Kind == Wild || c.Kind == Wild4 {
 		return true // a Wild +4 can be played at any time (there is no challenge)
@@ -247,6 +249,16 @@ func (r *Round) PlayCard(p, idx int, color Color, eno bool) error {
 	c := r.Hands[p][idx]
 	if !r.playable(c) {
 		return ErrCantPlay
+	}
+	if len(r.Hands[p]) == 1 && c.Kind != Number {
+		// Only a number card can be the last one. Throwing anything else leaves it
+		// in hand and costs two cards, on top of any stacked penalty.
+		r.Vulnerable = -1
+		r.draw(p, r.Pending+2)
+		r.Pending = 0
+		r.Phase = PhasePlay
+		r.advance(1)
+		return nil
 	}
 	isWild := c.Kind == Wild || c.Kind == Wild4
 	if isWild && !color.Valid() {

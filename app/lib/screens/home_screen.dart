@@ -186,6 +186,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         controller: _code,
                         maxLength: 4,
                         autofocus: true,
+                        // The Join button depends on the length of the code.
+                        onChanged: (_) => setState(() {}),
                         textAlign: TextAlign.center,
                         textCapitalization: TextCapitalization.characters,
                         inputFormatters: [

@@ -5,21 +5,46 @@ package rooms
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"log/slog"
 	mrand "math/rand"
 	"sync"
 	"time"
+
+	"eno-server/internal/gate"
+	"eno-server/internal/stats"
 )
 
 // Room codes use letters and digits, without look-alikes (0/O, 1/I).
 const codeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const codeLen = 4
 
+// Limits on what one address, and the server as a whole, may do with rooms.
+const (
+	defaultMaxRooms = 200
+	// Low, because a lobby whose players left stays open for emptyRoomTTL: one
+	// address must not be able to fill the server with them.
+	createPerMinute = 2 // rooms per address
+	createBurst     = 6
+	missPerMinute   = 6 // wrong room codes per address, against guessing
+	missBurst       = 10
+)
+
 type Manager struct {
-	mu    sync.Mutex
-	rooms map[string]*Room
+	mu       sync.Mutex
+	rooms    map[string]*Room
+	maxRooms int
+	creates  *gate.Limiter
+	misses   *gate.Limiter
 }
 
-func NewManager() *Manager { return &Manager{rooms: map[string]*Room{}} }
+func NewManager() *Manager {
+	return &Manager{rooms: map[string]*Room{}, maxRooms: defaultMaxRooms,
+		creates: gate.NewLimiter(createPerMinute, createBurst),
+		misses:  gate.NewLimiter(missPerMinute, missBurst)}
+}
+
+// SetMaxRooms changes the cap on open rooms. Call it before serving.
+func (m *Manager) SetMaxRooms(n int) { m.maxRooms = n }
 
 func (m *Manager) get(code string) *Room {
 	m.mu.Lock()
@@ -29,14 +54,22 @@ func (m *Manager) get(code string) *Room {
 
 func (m *Manager) remove(code string) {
 	m.mu.Lock()
-	delete(m.rooms, code)
+	if _, ok := m.rooms[code]; ok {
+		delete(m.rooms, code)
+		stats.Rooms.Add(-1)
+		slog.Info("room closed", "rooms", len(m.rooms))
+	}
 	m.mu.Unlock()
 }
 
 // create makes a room with a fresh unused code and starts its goroutine.
+// It returns nil when the server is full.
 func (m *Manager) create() *Room {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(m.rooms) >= m.maxRooms {
+		return nil
+	}
 	var code string
 	for {
 		code = randomCode()
@@ -46,6 +79,9 @@ func (m *Manager) create() *Room {
 	}
 	r := newRoom(code, m, mrand.New(mrand.NewSource(time.Now().UnixNano())))
 	m.rooms[code] = r
+	stats.Rooms.Add(1)
+	stats.RoomsCreated.Add(1)
+	slog.Info("room created", "rooms", len(m.rooms))
 	go r.run()
 	return r
 }

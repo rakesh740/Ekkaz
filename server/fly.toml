@@ -1,0 +1,33 @@
+app = "eno-friends-server" # replaced by `fly launch --name`
+
+[env]
+  CLIENT_IP_HEADER = "Fly-Client-IP"
+  METRICS_ADDR = ":9091" # private: only Fly's metrics collector reaches it
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # rooms live in memory: keep the one machine running
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 400
+    hard_limit = 500
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "5s"
+
+[metrics]
+  port = 9091
+  path = "/metrics"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

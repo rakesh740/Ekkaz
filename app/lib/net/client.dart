@@ -3,12 +3,25 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'models.dart';
 
-/// Android emulator reaches the host machine at 10.0.2.2. Change it in the app's settings for a real server.
-const defaultServer = 'ws://10.0.2.2:8080/ws';
+/// Set for real builds by scripts/build-apk.sh. The fallback is how the Android
+/// emulator reaches a development server on the host machine.
+const defaultServer = String.fromEnvironment(
+  'ENO_SERVER',
+  defaultValue: 'ws://10.0.2.2:8080/ws',
+);
+
+/// Tells the server that the caller is this app. It can be dug out of an APK,
+/// so the server's limits do not rely on it.
+const appKey = String.fromEnvironment('ENO_APP_KEY');
+
+/// Release builds only talk over an encrypted connection.
+bool serverAllowed(String url, {bool release = kReleaseMode}) =>
+    !release || Uri.tryParse(url)?.scheme == 'wss';
 
 enum Conn { offline, connecting, online }
 
@@ -46,7 +59,8 @@ class GameClient extends ChangeNotifier {
   Future<void> loadPrefs() async {
     final p = await SharedPreferences.getInstance();
     name = p.getString('name') ?? '';
-    serverUrl = p.getString('server') ?? defaultServer;
+    final saved = p.getString('server');
+    serverUrl = saved != null && serverAllowed(saved) ? saved : defaultServer;
     fxSpeed = p.getDouble('fxSpeed') ?? 1;
     notifyListeners();
   }
@@ -58,7 +72,11 @@ class GameClient extends ChangeNotifier {
 
   Future<void> saveServer(String url) async {
     serverUrl = url.trim().isEmpty ? defaultServer : url.trim();
-    (await SharedPreferences.getInstance()).setString('server', serverUrl);
+    final p = await SharedPreferences.getInstance();
+    // only a changed address is remembered, so an update can move the default
+    serverUrl == defaultServer
+        ? p.remove('server')
+        : p.setString('server', serverUrl);
     notifyListeners();
   }
 
@@ -70,6 +88,16 @@ class GameClient extends ChangeNotifier {
 
   // ---------- connection ----------
 
+  Future<WebSocketChannel> _connect() async {
+    if (!serverAllowed(serverUrl)) throw StateError('unencrypted server');
+    final ch = IOWebSocketChannel.connect(
+      Uri.parse(serverUrl),
+      headers: {if (appKey.isNotEmpty) 'X-ENO-Key': appKey},
+    );
+    await ch.ready.timeout(const Duration(seconds: 6));
+    return ch;
+  }
+
   /// Opens the socket, then sends [first] once connected. Returns an error text or null.
   Future<String?> _open(Map<String, dynamic> first) async {
     _wantConnected = true;
@@ -77,8 +105,7 @@ class GameClient extends ChangeNotifier {
     conn = Conn.connecting;
     notifyListeners();
     try {
-      final ch = WebSocketChannel.connect(Uri.parse(serverUrl));
-      await ch.ready.timeout(const Duration(seconds: 6));
+      final ch = await _connect();
       _ch = ch;
       _sub = ch.stream.listen(
         _onMessage,
@@ -146,8 +173,7 @@ class GameClient extends ChangeNotifier {
     _wantConnected = true;
     await _close();
     try {
-      final ch = WebSocketChannel.connect(Uri.parse(serverUrl));
-      await ch.ready.timeout(const Duration(seconds: 6));
+      final ch = await _connect();
       _ch = ch;
       _sub = ch.stream.listen(
         _onMessage,

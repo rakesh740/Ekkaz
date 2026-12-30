@@ -40,8 +40,8 @@ func TestBotOnlyGamesAlwaysFinish(t *testing.T) {
 	t.Logf("simulated %d complete games", games)
 }
 
-// With a +2 or +4 pending, a bot may only stack the same card or draw.
-func TestBotsOnlyStackSameKind(t *testing.T) {
+// With a +2 or +4 pending, a bot may only stack the same card or a +4, or draw.
+func TestBotsOnlyStackAllowedCards(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	checked := 0
 	for seed := int64(0); seed < 3000; seed++ {
@@ -50,8 +50,10 @@ func TestBotsOnlyStackSameKind(t *testing.T) {
 			p := r.Current
 			if r.Pending > 0 {
 				mv := Decide(r, p, rng)
-				if mv.Kind == ActPlay && r.Hands[p][mv.Idx].Kind != r.PendingKind {
-					t.Fatalf("seed %d: bot answered pending %v with %v", seed, r.PendingKind, r.Hands[p][mv.Idx].Kind)
+				if mv.Kind == ActPlay {
+					if k := r.Hands[p][mv.Idx].Kind; k != r.PendingKind && k != game.Wild4 {
+						t.Fatalf("seed %d: bot answered pending %v with %v", seed, r.PendingKind, k)
+					}
 				}
 				checked++
 			}
@@ -62,5 +64,15 @@ func TestBotsOnlyStackSameKind(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("never saw a pending draw")
+	}
+}
+
+func TestBotDrawsRatherThanThrowSpecialLastCard(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	r := game.NewRound(4, 0, rand.New(rand.NewSource(1)))
+	r.Phase, r.Pending = game.PhasePlay, 0
+	r.Hands[r.Current] = []game.Card{{Color: game.NoColor, Kind: game.Wild}}
+	if mv := Decide(r, r.Current, rng); mv.Kind != ActDraw {
+		t.Fatalf("got move %v, want draw", mv.Kind)
 	}
 }

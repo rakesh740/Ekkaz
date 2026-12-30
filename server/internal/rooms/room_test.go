@@ -34,7 +34,7 @@ func newServer(t *testing.T) (*httptest.Server, string) {
 		if err != nil {
 			return
 		}
-		mgr.Serve(r.Context(), conn)
+		mgr.Serve(r.Context(), conn, r.RemoteAddr)
 	}))
 	t.Cleanup(srv.Close)
 	return srv, "ws" + strings.TrimPrefix(srv.URL, "http")
