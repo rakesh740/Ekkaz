@@ -16,3 +16,7 @@ reference/*
 *.env
 *.env.json
 HANDOFF.md
+
+# app packages are shared directly, never through git
+*.apk
+*.aab
