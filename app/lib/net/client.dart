@@ -96,7 +96,7 @@ class GameClient extends ChangeNotifier {
       conn = Conn.offline;
       _wantConnected = false;
       notifyListeners();
-      return "Couldn't reach the server. Check the address in settings.";
+      return "Couldn't reach the server. Check your internet or try again later.";
     }
   }
 

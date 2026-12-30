@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	mrand "math/rand"
 	"sync"
+	"time"
 
 	"eno-server/internal/gate"
 	"eno-server/internal/stats"
@@ -33,12 +34,16 @@ type Manager struct {
 	mu       sync.Mutex
 	rooms    map[string]*Room
 	maxRooms int
+	emptyTTL time.Duration // how long a room lives with nobody connected
+	idleTTL  time.Duration // how long a room lives with no player doing anything
+	doneTTL  time.Duration // how long a finished game waits for "Play again"
 	creates  *gate.Limiter
 	misses   *gate.Limiter
 }
 
 func NewManager() *Manager {
 	return &Manager{rooms: map[string]*Room{}, maxRooms: defaultMaxRooms,
+		emptyTTL: emptyRoomTTL, idleTTL: idleRoomTTL, doneTTL: doneRoomTTL,
 		creates: gate.NewLimiter(createPerMinute, createBurst),
 		misses:  gate.NewLimiter(missPerMinute, missBurst)}
 }
@@ -78,6 +83,9 @@ func (m *Manager) create() *Room {
 		}
 	}
 	r := newRoom(code, m, mrand.New(secureSource{}))
+	r.emptyTTL, r.idleTTL, r.doneTTL = m.emptyTTL, m.idleTTL, m.doneTTL
+	r.lastActive = time.Now()
+	r.watchIdle(r.idleTTL)
 	m.rooms[code] = r
 	stats.Rooms.Add(1)
 	stats.RoomsCreated.Add(1)

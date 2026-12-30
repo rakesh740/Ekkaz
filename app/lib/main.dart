@@ -55,7 +55,7 @@ class _UnoAppState extends State<UnoApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'ENO Friends',
+      title: 'ENO Adda',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: messenger,
       theme: buildTheme(Brightness.light),

@@ -1,4 +1,4 @@
-# ENO Friends
+# ENO Adda
 
 Android ENO for 2–6 players (friends online plus bots). Flutter app + Go server.
 
@@ -42,6 +42,9 @@ changing it.
 DigitalOcean and others, plus a public list of hosting providers). No list is complete, and it also
 refuses a player whose VPN or privacy app goes through such a network. It judges the network, not
 the device: a script on a home computer passes, and still needs the app key.
+
+Rooms that are no longer in use are deleted: 2 minutes after a game ends unless the host starts
+another, after 10 minutes with no player doing anything, or 5 minutes after everyone disconnects.
 
 Logs go to the terminal and `server/logs/`. The Mac is kept from idle sleep while the server
 runs; closing the lid or losing the internet still ends the games.

@@ -24,7 +24,9 @@ const (
 // Timings are variables so tests can speed them up.
 var (
 	turnLimit      = 30 * time.Second // a human who takes longer is auto-played
-	emptyRoomTTL   = 5 * time.Minute
+	emptyRoomTTL   = 5 * time.Minute  // nobody connected
+	idleRoomTTL    = 10 * time.Minute // connected, but nobody does anything
+	doneRoomTTL    = 2 * time.Minute  // the game is over
 	botDelayMin    = 800 * time.Millisecond
 	botDelayJitter = 900 * time.Millisecond
 	catchDelayMin  = 3000 * time.Millisecond
@@ -63,6 +65,16 @@ type Room struct {
 	round   *game.Round
 	version int // bumped on every state change; stale timers compare against it
 	closed  bool
+
+	// deleting rooms that nobody uses
+	emptyTTL   time.Duration
+	idleTTL    time.Duration
+	lastActive time.Time // the last time a player did something
+	idleTimer  *time.Timer
+	emptySeq   int // changes at each disconnect, so only the latest one counts
+	doneTTL    time.Duration
+	doneTimer  *time.Timer // running while a finished game is waiting to be deleted
+	doneSeq    int
 
 	// turn timer: turnSeq changes whenever the player to act changes (a move was made);
 	// armedSeq is the turn the timer was last started for.
@@ -103,12 +115,7 @@ func (r *Room) safely(f func()) {
 		if p := recover(); p != nil {
 			stats.Panics.Add(1)
 			slog.Error("room panic", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-			for _, m := range r.members {
-				if m.client != nil {
-					m.client.sendError("room closed")
-				}
-			}
-			r.close()
+			r.closeAndTell()
 		}
 	}()
 	f()
@@ -139,6 +146,63 @@ func (r *Room) do(f func()) {
 
 func (r *Room) after(d time.Duration, f func()) {
 	time.AfterFunc(d, func() { r.do(f) })
+}
+
+// ---------- lifetime ----------
+
+// closeAndTell closes a room that still has players in it. The app knows
+// "room closed" and goes back to its home screen.
+func (r *Room) closeAndTell() {
+	for _, m := range r.members {
+		if m.client != nil {
+			m.client.sendError("room closed")
+		}
+	}
+	r.close()
+}
+
+func (r *Room) watchIdle(d time.Duration) {
+	r.idleTimer = time.AfterFunc(d, func() { r.do(r.checkIdle) })
+}
+
+// checkIdle deletes the room if no player has done anything for idleTTL, and
+// otherwise looks again when that could first be true.
+func (r *Room) checkIdle() {
+	if r.closed {
+		return
+	}
+	if left := r.idleTTL - time.Since(r.lastActive); left > 0 {
+		r.watchIdle(left)
+		return
+	}
+	slog.Info("deleting an idle room")
+	r.closeAndTell()
+}
+
+// deleteWhenDone starts the countdown once a game is over. Only preparing
+// another game stops it: a player leaving the results does not.
+func (r *Room) deleteWhenDone() {
+	if !r.gameOver() || r.doneTimer != nil {
+		return
+	}
+	r.doneSeq++
+	seq := r.doneSeq
+	r.doneTimer = time.AfterFunc(r.doneTTL, func() {
+		r.do(func() {
+			if !r.closed && r.doneTimer != nil && r.doneSeq == seq {
+				slog.Info("deleting a finished game")
+				r.closeAndTell()
+			}
+		})
+	})
+}
+
+// keepOpen calls off the deletion of a finished game.
+func (r *Room) keepOpen() {
+	if r.doneTimer != nil {
+		r.doneTimer.Stop()
+		r.doneTimer = nil
+	}
 }
 
 // ---------- membership ----------
@@ -192,6 +256,7 @@ func (r *Room) join(c *Client, in protocol.In) {
 					m.client.room.Store(nil)
 					m.client.cancel()
 				}
+				r.lastActive = time.Now()
 				m.client = c
 				m.fx = in.Fx
 				c.room.Store(r)
@@ -215,6 +280,8 @@ func (r *Room) join(c *Client, in protocol.In) {
 		return
 	}
 	m := &member{id: randomHex(3), token: randomHex(16), name: cleanName(in.Name), client: c, fx: in.Fx}
+	r.lastActive = time.Now()
+	r.keepOpen()
 	r.members = append(r.members, m)
 	if r.hostID == "" {
 		r.hostID = m.id
@@ -233,8 +300,10 @@ func (r *Room) disconnect(c *Client) {
 	m.client = nil
 	r.broadcastRoom()
 	r.afterChange()
-	r.after(emptyRoomTTL, func() {
-		if !r.hasConnectedHuman() {
+	r.emptySeq++
+	seq := r.emptySeq
+	r.after(r.emptyTTL, func() {
+		if r.emptySeq == seq && !r.hasConnectedHuman() {
 			r.close()
 		}
 	})
@@ -263,6 +332,10 @@ func (r *Room) close() {
 		return
 	}
 	r.closed = true
+	if r.idleTimer != nil {
+		r.idleTimer.Stop()
+	}
+	r.keepOpen()
 	for _, m := range r.members {
 		if m.client != nil {
 			m.client.room.Store(nil)
@@ -316,6 +389,10 @@ func (r *Room) handle(c *Client, in protocol.In) {
 		c.sendError("not in this room")
 		return
 	}
+	// the app reports finished animations by itself, so that is not a sign of a player
+	if in.Type != "fx_done" {
+		r.lastActive = time.Now()
+	}
 	isHost := m.id == r.hostID
 	switch in.Type {
 	case "fx_done":
@@ -338,6 +415,7 @@ func (r *Room) handle(c *Client, in protocol.In) {
 			return
 		}
 		r.resetFinishedGame()
+		r.keepOpen()
 		r.members = append(r.members, &member{id: randomHex(3), name: r.freeBotName(), bot: true})
 		r.broadcastRoom()
 	case "remove":
@@ -366,6 +444,7 @@ func (r *Room) handle(c *Client, in protocol.In) {
 			c.sendError("need at least 2 players (add a bot!)")
 			return
 		}
+		r.keepOpen()
 		r.started = true
 		stats.GamesStarted.Add(1)
 		slog.Info("game started", "players", len(r.members))
@@ -465,6 +544,7 @@ func (r *Room) afterChange() {
 			}
 		}
 	}
+	r.deleteWhenDone()
 	r.hold() // arms the turn timer first, so the states below carry the countdown
 	r.broadcastStates()
 }
