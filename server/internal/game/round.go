@@ -3,6 +3,7 @@ package game
 import (
 	"errors"
 	"math/rand"
+	"slices"
 	"sort"
 )
 
@@ -54,9 +55,9 @@ type Round struct {
 	Pending     int
 	PendingKind Kind
 
-	// Vulnerable is the player who is down to one card without having called ENO,
-	// or -1. They can be caught until the next player acts.
-	Vulnerable int
+	// exposed lists the players holding one card who have not called ENO, oldest
+	// first. See Exposed.
+	exposed []int
 
 	out      []bool // seats that have emptied their hand and take no more turns
 	drawnIdx int    // index in the current player's hand of the card just drawn (PhaseDrawn)
@@ -65,7 +66,7 @@ type Round struct {
 
 // NewRound deals a fresh game. The dealer is the seat that "dealt"; play starts to their left.
 func NewRound(n, dealer int, rng *rand.Rand) *Round {
-	r := &Round{N: n, Dir: 1, Vulnerable: -1, rng: rng, Hands: make([][]Card, n), out: make([]bool, n)}
+	r := &Round{N: n, Dir: 1, rng: rng, Hands: make([][]Card, n), out: make([]bool, n)}
 	r.DrawPile = NewDeck()
 	shuffle(r.DrawPile, rng)
 
@@ -162,6 +163,7 @@ func (r *Round) draw(p, k int) {
 			shuffle(r.DrawPile, r.rng)
 		}
 		r.Hands[p] = append(r.Hands[p], r.pop())
+		r.unexpose(p)
 	}
 }
 
@@ -253,7 +255,6 @@ func (r *Round) PlayCard(p, idx int, color Color, eno bool) error {
 	if len(r.Hands[p]) == 1 && c.Kind != Number {
 		// Only a number card can be the last one. Throwing anything else leaves it
 		// in hand and costs two cards, on top of any stacked penalty.
-		r.Vulnerable = -1
 		r.draw(p, r.Pending+2)
 		r.Pending = 0
 		r.Phase = PhasePlay
@@ -268,7 +269,7 @@ func (r *Round) PlayCard(p, idx int, color Color, eno bool) error {
 	activeBefore := r.activeCount()
 
 	// --- the play is accepted from here on ---
-	r.Vulnerable = -1
+	r.unexpose(p)
 	r.Hands[p] = append(r.Hands[p][:idx], r.Hands[p][idx+1:]...)
 	r.Discard = append(r.Discard, c)
 	if isWild {
@@ -284,7 +285,7 @@ func (r *Round) PlayCard(p, idx int, color Color, eno bool) error {
 		r.out[p] = true
 		r.Finished = append(r.Finished, p)
 	} else if len(r.Hands[p]) == 1 && !eno {
-		r.Vulnerable = p
+		r.exposed = append(r.exposed, p)
 	}
 
 	switch c.Kind {
@@ -324,7 +325,6 @@ func (r *Round) Draw(p int) error {
 	if err := r.checkTurn(p); err != nil {
 		return err
 	}
-	r.Vulnerable = -1
 	if r.Pending > 0 {
 		r.draw(p, r.Pending)
 		r.Pending = 0
@@ -360,32 +360,66 @@ func (r *Round) Pass(p int) error {
 	return nil
 }
 
-// CallEno lets the vulnerable player save themselves by calling ENO late (before anyone catches them).
-func (r *Round) CallEno(p int) {
-	if r.Vulnerable == p {
-		r.Vulnerable = -1
+// Exposed reports whether p holds one card without having called ENO. They stay
+// that way, however many turns pass, until they call it, are caught, or their
+// card count changes.
+func (r *Round) Exposed(p int) bool { return slices.Contains(r.exposed, p) }
+
+// CatchTarget is the player catcher would catch now: the latest one to be
+// exposed, or -1.
+func (r *Round) CatchTarget(catcher int) int {
+	for i := len(r.exposed) - 1; i >= 0; i-- {
+		if r.exposed[i] != catcher {
+			return r.exposed[i]
+		}
 	}
+	return -1
 }
 
-// CatchEno penalises a player who is down to one card without having called ENO.
+// CatchableFor is the one seat to show viewer: their own while they can still
+// save themselves, otherwise the player they can catch, or -1.
+func (r *Round) CatchableFor(viewer int) int {
+	if r.Exposed(viewer) {
+		return viewer
+	}
+	return r.CatchTarget(viewer)
+}
+
+func (r *Round) unexpose(p int) {
+	r.exposed = slices.DeleteFunc(r.exposed, func(s int) bool { return s == p })
+}
+
+// CallEno lets an exposed player save themselves by calling ENO late (before
+// anyone catches them).
+func (r *Round) CallEno(p int) { r.unexpose(p) }
+
+// CatchEno penalises the player CatchTarget names for catcher.
 func (r *Round) CatchEno(catcher int) (caught int, err error) {
-	if r.Phase == PhaseOver {
-		return -1, ErrWrongPhase
+	v := r.CatchTarget(catcher)
+	if err := r.CatchEnoOf(catcher, v); err != nil {
+		return -1, err
 	}
-	v := r.Vulnerable
-	if v == -1 || v == catcher {
-		return -1, ErrNothingToCatch
-	}
-	r.draw(v, 2)
-	r.Vulnerable = -1
 	return v, nil
+}
+
+// CatchEnoOf has catcher penalise v for not calling ENO.
+func (r *Round) CatchEnoOf(catcher, v int) error {
+	if r.Phase == PhaseOver {
+		return ErrWrongPhase
+	}
+	if v == catcher || !r.Exposed(v) {
+		return ErrNothingToCatch
+	}
+	r.unexpose(v)
+	r.draw(v, 2)
+	return nil
 }
 
 // finish ends the game and fixes the final ranking: finishers in order, then
 // the remaining players by fewest cards in hand (ties keep seat order).
 func (r *Round) finish() {
 	r.Phase = PhaseOver
-	r.Vulnerable = -1
+	r.exposed = nil
 	rest := make([]int, 0, r.N)
 	for p := 0; p < r.N; p++ {
 		if !r.out[p] {

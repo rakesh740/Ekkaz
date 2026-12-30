@@ -380,3 +380,39 @@ func TestHandsAreRevealedOnlyWhenTheGameIsOver(t *testing.T) {
 		}
 	}
 }
+
+// A bot's catch must land even though other moves were made after it was decided.
+func TestBotCatchIsNotCancelledByLaterMoves(t *testing.T) {
+	for seed := int64(1); seed <= 10; seed++ {
+		r := newRoom("TEST", nil, rand.New(rand.NewSource(seed)))
+		// a connected player to hold the turn, so that nothing else moves
+		person := &Client{send: make(chan []byte, 64), cancel: func() {}}
+		r.members = []*member{{name: "a", bot: true}, {name: "b", bot: true}, {name: "c", client: person}}
+		r.round = game.NewRound(3, 0, r.rng)
+		r.started, r.botCatch = true, map[int]int{}
+		rd := r.round
+		rd.Phase, rd.Current, rd.Pending, rd.Color = game.PhasePlay, 0, 0, game.Red
+		rd.Hands[0] = []game.Card{{Color: game.Red, Kind: game.Number, Num: 1}, {Color: game.Red, Kind: game.Number, Num: 2}}
+		if err := rd.PlayCard(0, 0, game.NoColor, false); err != nil {
+			t.Fatal(err)
+		}
+		rd.Current = 2
+		go r.run()
+		r.do(func() {
+			r.scheduleCatches()
+			r.version += 3 // other moves happen before the bot reacts
+		})
+		time.Sleep(50 * time.Millisecond)
+		caught := make(chan bool)
+		r.do(func() {
+			caught <- !rd.Exposed(0) && len(rd.Hands[0]) == 3
+			r.closed = true
+		})
+		ok := <-caught
+		close(r.quit)
+		if ok {
+			return
+		}
+	}
+	t.Fatal("no bot ever caught the player")
+}

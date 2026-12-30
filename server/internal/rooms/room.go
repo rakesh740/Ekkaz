@@ -27,7 +27,7 @@ var (
 	emptyRoomTTL   = 5 * time.Minute
 	botDelayMin    = 800 * time.Millisecond
 	botDelayJitter = 900 * time.Millisecond
-	catchDelayMin  = 2000 * time.Millisecond
+	catchDelayMin  = 3000 * time.Millisecond
 	catchJitter    = 1500 * time.Millisecond
 	fxCap          = 7 * time.Second  // the longest the table waits for animations
 	dealCap        = 10 * time.Second // the shuffle and deal are longer
@@ -73,6 +73,9 @@ type Room struct {
 	turnLeftD    time.Duration // what is left of a human's turn while the timer is stopped
 	timerGen     int           // changes whenever the turn timer is armed or stopped
 	announced    int           // how many finishers have been announced so far
+
+	botCatch map[int]int // exposed seat -> id of the bot catch decided for it
+	catchID  int
 
 	waiting map[*member]bool // humans still animating: no bot move or timer until empty
 	dealing bool             // the next state is a fresh deal
@@ -369,6 +372,7 @@ func (r *Room) handle(c *Client, in protocol.In) {
 		slog.Info("game started", "players", len(r.members))
 		r.round = game.NewRound(len(r.members), r.rng.Intn(len(r.members)), r.rng)
 		r.announced = 0
+		r.botCatch = map[int]int{}
 		r.turnSeq++
 		r.dealing = true
 		r.broadcastRoom()
@@ -434,7 +438,7 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 		err = rd.ChooseColor(seat, protocol.ParseColor(in.Color))
 	case "call_eno":
 		moved = false
-		if rd.Vulnerable == seat {
+		if rd.Exposed(seat) {
 			rd.CallEno(seat)
 			r.broadcastEvent(m.name + " says ENO!")
 		} else {
@@ -442,7 +446,7 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 		}
 	case "catch_eno":
 		moved = false
-		err = r.catchEno(seat)
+		err = r.catchEno(seat, rd.CatchTarget(seat))
 	default:
 		err = fmt.Errorf("unknown message %q", in.Type)
 	}
@@ -456,9 +460,8 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 	r.afterChange()
 }
 
-func (r *Room) catchEno(seat int) error {
-	caught, err := r.round.CatchEno(seat)
-	if err != nil {
+func (r *Room) catchEno(seat, caught int) error {
+	if err := r.round.CatchEnoOf(seat, caught); err != nil {
 		return err
 	}
 	r.broadcastEvent(fmt.Sprintf("%s caught %s without ENO! +2 cards.", r.name(seat), r.name(caught)))
@@ -474,6 +477,12 @@ func (r *Room) afterChange() {
 	r.version++
 	if r.started && r.round != nil {
 		rd := r.round
+		// whoever is safe again gets a fresh decision the next time
+		for seat := range r.botCatch {
+			if !rd.Exposed(seat) {
+				delete(r.botCatch, seat)
+			}
+		}
 		for r.announced < len(rd.Finished) {
 			seat := rd.Finished[r.announced]
 			r.announced++
@@ -546,7 +555,12 @@ func ordinal(n int) string {
 // playFor makes a move for seat p using the bot brain and marks the turn as moved on.
 func (r *Room) playFor(p int) {
 	rd := r.round
-	if err := bots.Apply(rd, p, bots.Decide(rd, p, r.rng)); err != nil {
+	mv := bots.Decide(rd, p, r.rng)
+	// only real bots forget: a turn played for a human still says ENO for them
+	if r.members[p].bot && mv.Eno && bots.Forgets(r.rng) {
+		mv.Eno = false
+	}
+	if err := bots.Apply(rd, p, mv); err != nil {
 		// Should never happen (bots only make legal moves); fall back to drawing so the game cannot stall.
 		_ = rd.Draw(p)
 	}
@@ -605,22 +619,36 @@ func (r *Room) scheduleBots() {
 			r.after(r.turnLeftD, func() { r.autoPlay(gen) })
 		}
 	}
-	// A bot may catch a human who forgot to call ENO, if the human is slow to do it first.
-	if vul := rd.Vulnerable; vul != -1 {
-		for seat, m := range r.members {
-			if seat != vul && !rd.Out(seat) && m.controlledByBot() && bots.ShouldCatch(r.rng) {
-				catcher := seat
-				r.after(catchDelayMin+time.Duration(r.rng.Int63n(int64(catchJitter))), func() {
-					if r.version != v || r.closed {
-						return
-					}
-					if err := r.catchEno(catcher); err == nil {
+	r.scheduleCatches()
+}
+
+// scheduleCatches has a bot notice each player who forgot ENO, deciding once per
+// player and leaving the humans a head start. Later moves do not call it off.
+func (r *Room) scheduleCatches() {
+	rd := r.round
+	for vul := range r.members {
+		if _, decided := r.botCatch[vul]; decided || !rd.Exposed(vul) {
+			continue
+		}
+		r.catchID++
+		id := r.catchID
+		r.botCatch[vul] = id
+		if !bots.ShouldCatch(r.rng) {
+			continue
+		}
+		r.after(catchDelayMin+time.Duration(r.rng.Int63n(int64(catchJitter))), func() {
+			if r.closed || r.round != rd || r.botCatch[vul] != id {
+				return
+			}
+			for seat, m := range r.members {
+				if seat != vul && !rd.Out(seat) && m.controlledByBot() {
+					if err := r.catchEno(seat, vul); err == nil {
 						r.afterChange()
 					}
-				})
-				break
+					return
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -666,7 +694,7 @@ func (r *Room) viewFor(seat int) protocol.State {
 	rd := r.round
 	st := protocol.State{
 		Type: "state", You: seat, Top: protocol.CardOf(rd.Top()), Color: rd.Color.String(),
-		Dir: rd.Dir, Current: rd.Current, DrawCount: len(rd.DrawPile), Pending: rd.Pending, Catchable: rd.Vulnerable,
+		Dir: rd.Dir, Current: rd.Current, DrawCount: len(rd.DrawPile), Pending: rd.Pending, Catchable: rd.CatchableFor(seat),
 		Hand: make([]protocol.Card, 0, len(rd.Hands[seat])), Playable: []int{},
 		Finished: append([]int{}, rd.Finished...), Ranking: []int{},
 		TurnLimit: int(r.turnLimitD / time.Second), Seq: r.version,

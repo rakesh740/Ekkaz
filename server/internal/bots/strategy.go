@@ -49,6 +49,10 @@ func Decide(r *game.Round, p int, rng *rand.Rand) Move {
 	}
 }
 
+// Forgets reports whether a bot going down to one card forgets to call ENO, so
+// that there is sometimes a bot to catch.
+func Forgets(rng *rand.Rand) bool { return rng.Intn(4) == 0 }
+
 // ShouldCatch reports whether a bot notices that someone forgot to call ENO.
 // Bots are a little slow so humans have a fair chance to catch first.
 func ShouldCatch(rng *rand.Rand) bool { return rng.Intn(3) != 0 }

@@ -20,7 +20,7 @@ func TestBotOnlyGamesAlwaysFinish(t *testing.T) {
 				if err := Apply(r, p, Decide(r, p, rng)); err != nil {
 					t.Fatalf("n=%d seed=%d: bot %d made illegal move: %v", n, seed, p, err)
 				}
-				if v := r.Vulnerable; v != -1 && ShouldCatch(rng) {
+				if v := r.CatchTarget(-1); v != -1 && ShouldCatch(rng) {
 					_, _ = r.CatchEno(r.NextSeat(v))
 				}
 			}

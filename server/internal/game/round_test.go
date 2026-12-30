@@ -16,7 +16,7 @@ var (
 // setup builds a round in a known state: hands, top card, and whose turn it is (clockwise).
 func setup(top Card, current int, hands ...[]Card) *Round {
 	r := &Round{
-		N: len(hands), Hands: hands, Dir: 1, Vulnerable: -1, Phase: PhasePlay, out: make([]bool, len(hands)),
+		N: len(hands), Hands: hands, Dir: 1, Phase: PhasePlay, out: make([]bool, len(hands)),
 		Current: current, Discard: []Card{top}, Color: top.Color,
 		rng: rand.New(rand.NewSource(1)),
 	}
@@ -251,7 +251,7 @@ func TestDrawPlayableCanBePlayedOrPassed(t *testing.T) {
 func TestEnoCatch(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 1), num(Red, 2)}, []Card{num(Green, 1), num(Green, 2)}, []Card{num(Green, 1)})
 	_ = r.PlayCard(0, 0, NoColor, false) // down to 1 card, no ENO called
-	if r.Vulnerable != 0 {
+	if !r.Exposed(0) {
 		t.Fatal("player 0 should be catchable")
 	}
 	if _, err := r.CatchEno(0); err == nil {
@@ -266,7 +266,7 @@ func TestEnoCatch(t *testing.T) {
 func TestEnoCalledIsSafe(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 1), num(Red, 2)}, []Card{num(Green, 1), num(Green, 2)})
 	_ = r.PlayCard(0, 0, NoColor, true)
-	if r.Vulnerable != -1 {
+	if r.Exposed(0) {
 		t.Fatal("called ENO: nobody to catch")
 	}
 }
@@ -280,12 +280,53 @@ func TestEnoLateCallSaves(t *testing.T) {
 	}
 }
 
-func TestEnoCatchExpiresWhenNextPlayerActs(t *testing.T) {
-	r := setup(num(Red, 5), 0, []Card{num(Red, 1), num(Red, 2)}, []Card{num(Green, 1), num(Green, 2)}, []Card{num(Green, 1)})
+func TestEnoCatchSurvivesLaterTurns(t *testing.T) {
+	r := setup(num(Red, 5), 0, []Card{num(Red, 2), num(Red, 1)}, []Card{num(Green, 1), num(Green, 2)}, []Card{num(Green, 1), num(Green, 3)})
 	_ = r.PlayCard(0, 0, NoColor, false)
 	_ = r.Draw(1)
-	if _, err := r.CatchEno(2); err == nil {
-		t.Fatal("too late to catch")
+	_ = r.Draw(2)
+	if who, err := r.CatchEno(2); err != nil || who != 0 || len(r.Hands[0]) != 3 {
+		t.Fatalf("who=%d err=%v hand=%d", who, err, len(r.Hands[0]))
+	}
+	if _, err := r.CatchEno(1); err == nil {
+		t.Fatal("cannot be caught twice")
+	}
+}
+
+func TestEnoLateCallAfterLaterTurns(t *testing.T) {
+	r := setup(num(Red, 5), 0, []Card{num(Red, 2), num(Red, 1)}, []Card{num(Green, 1), num(Green, 2)})
+	_ = r.PlayCard(0, 0, NoColor, false)
+	_ = r.Draw(1)
+	r.CallEno(0)
+	if _, err := r.CatchEno(1); err == nil {
+		t.Fatal("late call should protect the player")
+	}
+}
+
+func TestEnoExposureEndsWhenCardCountChanges(t *testing.T) {
+	r := setup(num(Red, 5), 0, []Card{num(Red, 2), num(Green, 2)}, []Card{num(Green, 1), num(Green, 3)})
+	_ = r.PlayCard(0, 0, NoColor, false)
+	_ = r.Draw(1)
+	_ = r.Draw(0) // the exposed player draws: two cards again
+	if r.Exposed(0) {
+		t.Fatal("no longer holding one card")
+	}
+}
+
+func TestSeveralExposedPlayers(t *testing.T) {
+	r := setup(num(Red, 5), 0, []Card{num(Red, 1), num(Green, 2)}, []Card{num(Red, 3), num(Green, 4)}, []Card{num(Green, 1), num(Green, 3)})
+	_ = r.PlayCard(0, 0, NoColor, false)
+	_ = r.PlayCard(1, 0, NoColor, false)
+	for viewer, want := range []int{0, 1, 1} { // yourself first, else the latest
+		if got := r.CatchableFor(viewer); got != want {
+			t.Fatalf("viewer %d sees %d want %d", viewer, got, want)
+		}
+	}
+	if who, _ := r.CatchEno(2); who != 1 {
+		t.Fatalf("caught %d want 1", who)
+	}
+	if who, _ := r.CatchEno(2); who != 0 {
+		t.Fatalf("caught %d want 0", who)
 	}
 }
 
