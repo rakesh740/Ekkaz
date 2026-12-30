@@ -11,3 +11,4 @@ app/local.env.json
 dist/
 server/bin/
 server/logs/
+reference/*

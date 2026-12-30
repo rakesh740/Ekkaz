@@ -30,8 +30,10 @@ flutter build apk --release \
   --split-debug-info="$root/dist/symbols" \
   --dart-define-from-file="$name.env.json" \
   --dart-define=ENO_SERVER="$url"
-out="eno-local.apk"
-[ "$name" = local ] || out="eno-internet.apk"
+# the file name says the version and which phones it installs on
+version="$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)"
+out="eno-$version-and-arm64.apk"
+[ "$name" = local ] || out="eno-internet-$version-and-arm64.apk"
 mkdir -p "$root/dist"
 cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$root/dist/$out"
 echo "built dist/$out for $url"
