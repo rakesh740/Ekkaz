@@ -12,3 +12,7 @@ dist/
 server/bin/
 server/logs/
 reference/*
+# local settings and working notes: kept on this machine, not published
+*.env
+*.env.json
+HANDOFF.md
