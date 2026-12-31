@@ -33,7 +33,7 @@ func setup(top Card, current int, hands ...[]Card) *Round {
 // catchLatest has catcher catch whoever the table would offer them.
 func catchLatest(r *Round, catcher int) (int, error) {
 	v := r.CatchTarget(catcher)
-	if err := r.CatchEno(catcher, v); err != nil {
+	if err := r.CatchEkkaz(catcher, v); err != nil {
 		return -1, err
 	}
 	return v, nil
@@ -62,19 +62,13 @@ func TestNewRoundDeals(t *testing.T) {
 			r := NewRound(n, 0, rand.New(rand.NewSource(seed)))
 			total := len(r.DrawPile) + len(r.Discard)
 			for p := 0; p < n; p++ {
-				if len(r.Hands[p]) != HandSize && r.Phase != PhaseOver {
-					// Draw2 start gives the first player 2 extra
-					if len(r.Hands[p]) != HandSize+2 {
-						t.Fatalf("n=%d seed=%d player %d has %d cards", n, seed, p, len(r.Hands[p]))
-					}
+				if len(r.Hands[p]) != HandSize {
+					t.Fatalf("n=%d seed=%d player %d has %d cards", n, seed, p, len(r.Hands[p]))
 				}
 				total += len(r.Hands[p])
 			}
 			if total != 108 {
 				t.Fatalf("cards not conserved: %d", total)
-			}
-			if r.Discard[0].Kind == Wild4 {
-				t.Fatal("wild4 must not start the discard pile")
 			}
 		}
 	}
@@ -257,9 +251,9 @@ func TestDrawPlayableCanBePlayedOrPassed(t *testing.T) {
 	}
 }
 
-func TestEnoCatch(t *testing.T) {
+func TestEkkazCatch(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 1), num(Red, 2)}, []Card{num(Green, 1), num(Green, 2)}, []Card{num(Green, 1)})
-	_ = r.PlayCard(0, 0, NoColor, false) // down to 1 card, no ENO called
+	_ = r.PlayCard(0, 0, NoColor, false) // down to 1 card, no Ekkaa called
 	if !r.Exposed(0) {
 		t.Fatal("player 0 should be catchable")
 	}
@@ -272,24 +266,24 @@ func TestEnoCatch(t *testing.T) {
 	}
 }
 
-func TestEnoCalledIsSafe(t *testing.T) {
+func TestEkkazCalledIsSafe(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 1), num(Red, 2)}, []Card{num(Green, 1), num(Green, 2)})
 	_ = r.PlayCard(0, 0, NoColor, true)
 	if r.Exposed(0) {
-		t.Fatal("called ENO: nobody to catch")
+		t.Fatal("called Ekkaa: nobody to catch")
 	}
 }
 
-func TestEnoLateCallSaves(t *testing.T) {
+func TestEkkazLateCallSaves(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 1), num(Red, 2)}, []Card{num(Green, 1), num(Green, 2)})
 	_ = r.PlayCard(0, 0, NoColor, false)
-	r.CallEno(0)
+	r.CallEkkaz(0)
 	if _, err := catchLatest(r, 1); err == nil {
 		t.Fatal("late call should protect the player")
 	}
 }
 
-func TestEnoCatchSurvivesLaterTurns(t *testing.T) {
+func TestEkkazCatchSurvivesLaterTurns(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 2), num(Red, 1)}, []Card{num(Green, 1), num(Green, 2)}, []Card{num(Green, 1), num(Green, 3)})
 	_ = r.PlayCard(0, 0, NoColor, false)
 	_ = r.Draw(1)
@@ -302,17 +296,17 @@ func TestEnoCatchSurvivesLaterTurns(t *testing.T) {
 	}
 }
 
-func TestEnoLateCallAfterLaterTurns(t *testing.T) {
+func TestEkkazLateCallAfterLaterTurns(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 2), num(Red, 1)}, []Card{num(Green, 1), num(Green, 2)})
 	_ = r.PlayCard(0, 0, NoColor, false)
 	_ = r.Draw(1)
-	r.CallEno(0)
+	r.CallEkkaz(0)
 	if _, err := catchLatest(r, 1); err == nil {
 		t.Fatal("late call should protect the player")
 	}
 }
 
-func TestEnoExposureEndsWhenCardCountChanges(t *testing.T) {
+func TestEkkazExposureEndsWhenCardCountChanges(t *testing.T) {
 	r := setup(num(Red, 5), 0, []Card{num(Red, 2), num(Green, 2)}, []Card{num(Green, 1), num(Green, 3)})
 	_ = r.PlayCard(0, 0, NoColor, false)
 	_ = r.Draw(1)
@@ -443,38 +437,18 @@ func TestDeckReshuffle(t *testing.T) {
 	}
 }
 
-func TestStartCardEffects(t *testing.T) {
-	// try many seeds, verify invariants for every start-card type
-	seen := map[Kind]bool{}
-	for seed := int64(0); seed < 3000; seed++ {
-		r := NewRound(4, 0, rand.New(rand.NewSource(seed)))
-		k := r.Discard[0].Kind
-		seen[k] = true
-		switch k {
-		case Skip:
-			if r.Current != 2 {
-				t.Fatalf("skip start: current=%d", r.Current)
+func TestRoundOpensOnANumber(t *testing.T) {
+	for n := 2; n <= 6; n++ {
+		for seed := int64(0); seed < 3000; seed++ {
+			dealer := int(seed) % n
+			r := NewRound(n, dealer, rand.New(rand.NewSource(seed)))
+			top := r.Top()
+			if top.Kind != Number {
+				t.Fatalf("n=%d seed=%d: opened on %v", n, seed, top)
 			}
-		case Reverse:
-			if r.Dir != -1 || r.Current != 0 {
-				t.Fatalf("reverse start: dir=%d current=%d", r.Dir, r.Current)
+			if r.Color != top.Color || r.Phase != PhasePlay || r.Dir != 1 || r.Current != (dealer+1)%n {
+				t.Fatalf("n=%d seed=%d: color=%v phase=%d dir=%d current=%d", n, seed, r.Color, r.Phase, r.Dir, r.Current)
 			}
-		case Draw2:
-			if len(r.Hands[1]) != HandSize+2 || r.Current != 2 {
-				t.Fatalf("draw2 start: hand=%d current=%d", len(r.Hands[1]), r.Current)
-			}
-		case Wild:
-			if r.Phase != PhaseStartColor || r.Current != 1 {
-				t.Fatalf("wild start: phase=%d current=%d", r.Phase, r.Current)
-			}
-			if err := r.ChooseColor(1, Yellow); err != nil || r.Color != Yellow || r.Phase != PhasePlay {
-				t.Fatalf("choose color failed: %v", err)
-			}
-		}
-	}
-	for _, k := range []Kind{Number, Skip, Reverse, Draw2, Wild} {
-		if !seen[k] {
-			t.Errorf("start kind %s never seen", k)
 		}
 	}
 }

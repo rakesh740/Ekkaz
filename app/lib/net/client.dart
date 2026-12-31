@@ -11,13 +11,13 @@ import 'models.dart';
 /// Set for real builds by scripts/build-apk.sh. The fallback is how the Android
 /// emulator reaches a development server on the host machine.
 const defaultServer = String.fromEnvironment(
-  'ENO_SERVER',
+  'EKKAZ_SERVER',
   defaultValue: 'ws://10.0.2.2:8080/ws',
 );
 
 /// Tells the server that the caller is this app. It can be dug out of an APK,
 /// so the server's limits do not rely on it.
-const appKey = String.fromEnvironment('ENO_APP_KEY');
+const appKey = String.fromEnvironment('EKKAZ_APP_KEY');
 
 /// Release builds only talk over an encrypted connection.
 bool serverAllowed(String url, {bool release = kReleaseMode}) =>
@@ -67,7 +67,7 @@ class GameClient extends ChangeNotifier {
     if (!serverAllowed(defaultServer)) throw StateError('unencrypted server');
     final ch = IOWebSocketChannel.connect(
       Uri.parse(defaultServer),
-      headers: {if (appKey.isNotEmpty) 'X-ENO-Key': appKey},
+      headers: {if (appKey.isNotEmpty) 'X-Ekkaz-Key': appKey},
     );
     await ch.ready.timeout(const Duration(seconds: 6));
     return ch;
@@ -219,10 +219,10 @@ class GameClient extends ChangeNotifier {
   void draw() => send({'type': 'draw'});
   void pass() => send({'type': 'pass'});
   void chooseColor(String c) => send({'type': 'choose_color', 'color': c});
-  void callUno() => send({'type': 'call_eno'});
-  void catchUno() => send({'type': 'catch_eno'});
+  void callUno() => send({'type': 'call_ekkaz'});
+  void catchUno() => send({'type': 'catch_ekkaz'});
   void play(int idx, {String color = '', bool uno = false}) =>
-      send({'type': 'play_card', 'idx': idx, 'color': color, 'eno': uno});
+      send({'type': 'play_card', 'idx': idx, 'color': color, 'ekkaz': uno});
 
   @override
   void dispose() {

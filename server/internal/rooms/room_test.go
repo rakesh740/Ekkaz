@@ -13,8 +13,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"eno-server/internal/game"
-	"eno-server/internal/protocol"
+	"ekkaz-server/internal/game"
+	"ekkaz-server/internal/protocol"
 )
 
 // Timings are set once for the whole test binary (never restored), so leftover room
@@ -97,7 +97,7 @@ func (c *testClient) autoplay(st protocol.State) {
 		c.send(protocol.In{Type: "pass"})
 	case "play":
 		if len(st.Playable) > 0 {
-			c.send(protocol.In{Type: "play_card", Idx: st.Playable[0], Color: "blue", Eno: true})
+			c.send(protocol.In{Type: "play_card", Idx: st.Playable[0], Color: "blue", Ekkaz: true})
 		} else {
 			c.send(protocol.In{Type: "draw"})
 		}
@@ -143,7 +143,7 @@ func TestFullGameHumanPlusBots(t *testing.T) {
 			}
 			return
 		}
-		// a bot catching a missed ENO sends the same turn again: move once
+		// a bot catching a missed Ekkaa sends the same turn again: move once
 		seen := fmt.Sprint(st.Phase, st.Top, st.Pending, st.Hand)
 		if st.Current != st.You || seen == acted {
 			continue

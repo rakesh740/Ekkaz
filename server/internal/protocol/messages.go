@@ -1,7 +1,7 @@
 // Package protocol defines the JSON messages exchanged over the WebSocket.
 package protocol
 
-import "eno-server/internal/game"
+import "ekkaz-server/internal/game"
 
 // ---- client -> server ----
 
@@ -9,8 +9,8 @@ import "eno-server/internal/game"
 //
 //	create_room {name}            join_room {name, code, token?}
 //	add_bot   remove {id}         start
-//	play_card {idx, color, eno}   draw   pass   choose_color {color}
-//	call_eno   catch_eno   leave
+//	play_card {idx, color, ekkaz}   draw   pass   choose_color {color}
+//	call_ekkaz   catch_ekkaz   leave
 //	fx_done {seq}: the animations for state seq have finished (only for clients that sent fx)
 type In struct {
 	Type  string `json:"type"`
@@ -20,7 +20,7 @@ type In struct {
 	ID    string `json:"id,omitempty"`
 	Idx   int    `json:"idx,omitempty"`
 	Color string `json:"color,omitempty"`
-	Eno   bool   `json:"eno,omitempty"`
+	Ekkaz bool   `json:"ekkaz,omitempty"`
 	// Fx on create_room/join_room asks the server to wait for fx_done after each state.
 	Fx  bool `json:"fx,omitempty"`
 	Seq int  `json:"seq,omitempty"`
@@ -95,7 +95,7 @@ type State struct {
 	Current   int      `json:"current"` // seat that must act
 	DrawCount int      `json:"drawCount"`
 	Pending   int      `json:"pending"`         // cards the current player must draw unless they stack a +2/+4
-	Catchable int      `json:"catchable"`       // your seat if you still owe an ENO, else one you can catch, or -1
+	Catchable int      `json:"catchable"`       // your seat if you still owe an Ekkaa, else one you can catch, or -1
 	Finished  []int    `json:"finished"`        // seats that played all their cards, in order
 	Ranking   []int    `json:"ranking"`         // final order of every seat (only when the game is over)
 	TurnLeft  int      `json:"turnLeft"`        // seconds the current player has left, 0 if no timer runs

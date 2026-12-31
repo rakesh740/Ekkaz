@@ -41,7 +41,7 @@ deny() {
 }
 
 cd "$root/server"
-go build -o bin/eno-server ./cmd/server
+go build -o bin/ekkaz-server ./cmd/server
 mkdir -p logs
 for f in logs/local.log logs/tunnel.log; do
   if [ -f "$f" ] && [ "$(wc -c < "$f")" -gt 10000000 ]; then mv "$f" "$f.old"; fi
@@ -53,7 +53,7 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 trap 'exit 0' INT TERM
 
-bin/eno-server >> logs/local.log 2>&1 &
+bin/ekkaz-server >> logs/local.log 2>&1 &
 server=$!; pids+=("$server")
 sleep 1
 kill -0 "$server" 2>/dev/null || { tail -n 3 logs/local.log >&2; exit 1; }

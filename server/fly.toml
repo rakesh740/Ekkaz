@@ -1,4 +1,4 @@
-app = "eno-friends-server" # replaced by `fly launch --name`
+app = "ekkaz-friends-server" # replaced by `fly launch --name`
 
 [env]
   CLIENT_IP_HEADER = "Fly-Client-IP"

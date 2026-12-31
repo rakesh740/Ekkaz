@@ -31,7 +31,7 @@ var (
 	ErrNothingToCatch = errors.New("nobody to catch")
 )
 
-// Round is one game of ENO, from the deal until WinnerSlots players are out of cards.
+// Round is one game of Ekkaz, from the deal until WinnerSlots players are out of cards.
 type Round struct {
 	N        int
 	Hands    [][]Card
@@ -55,7 +55,7 @@ type Round struct {
 	Pending     int
 	PendingKind Kind
 
-	// exposed lists the players holding one card who have not called ENO, oldest
+	// exposed lists the players holding one card who have not called Ekkaa, oldest
 	// first. See Exposed.
 	exposed []int
 
@@ -76,37 +76,15 @@ func NewRound(n, dealer int, rng *rand.Rand) *Round {
 		}
 	}
 
-	// A Wild +4 may not start the discard pile: put it back and flip again.
-	for {
-		top := r.pop()
-		if top.Kind == Wild4 {
-			r.DrawPile = append(r.DrawPile, top)
-			shuffle(r.DrawPile, rng)
-			continue
-		}
-		r.Discard = []Card{top}
-		break
+	// Play always opens on a number card: while anything else would turn up, the
+	// deck is shuffled again. There are numbers left however many were dealt.
+	for r.DrawPile[len(r.DrawPile)-1].Kind != Number {
+		shuffle(r.DrawPile, rng)
 	}
-
-	top := r.Top()
-	r.Color = top.Color
+	r.Discard = []Card{r.pop()}
+	r.Color = r.Top().Color
 	r.Phase = PhasePlay
-	switch top.Kind {
-	case Skip:
-		r.Current = r.next(dealer, 2)
-	case Reverse:
-		r.Dir = -1
-		r.Current = dealer
-	case Draw2:
-		first := r.next(dealer, 1)
-		r.draw(first, 2)
-		r.Current = r.next(dealer, 2)
-	case Wild:
-		r.Phase = PhaseStartColor
-		r.Current = r.next(dealer, 1)
-	default:
-		r.Current = r.next(dealer, 1)
-	}
+	r.Current = r.next(dealer, 1)
 	return r
 }
 
@@ -231,8 +209,8 @@ func (r *Round) ChooseColor(p int, c Color) error {
 }
 
 // PlayCard plays the card at hand index idx. For wilds, color is the chosen color.
-// eno means the player called ENO along with this play.
-func (r *Round) PlayCard(p, idx int, color Color, eno bool) error {
+// ekkaz means the player called Ekkaa along with this play.
+func (r *Round) PlayCard(p, idx int, color Color, ekkaz bool) error {
 	if r.Phase != PhasePlay && r.Phase != PhaseDrawn {
 		return ErrWrongPhase
 	}
@@ -281,7 +259,7 @@ func (r *Round) PlayCard(p, idx int, color Color, eno bool) error {
 		// From now on this player takes no turns and is never a victim.
 		r.out[p] = true
 		r.Finished = append(r.Finished, p)
-	} else if len(r.Hands[p]) == 1 && !eno {
+	} else if len(r.Hands[p]) == 1 && !ekkaz {
 		r.exposed = append(r.exposed, p)
 	}
 
@@ -357,7 +335,7 @@ func (r *Round) Pass(p int) error {
 	return nil
 }
 
-// Exposed reports whether p holds one card without having called ENO. They stay
+// Exposed reports whether p holds one card without having called Ekkaa. They stay
 // that way, however many turns pass, until they call it, are caught, or their
 // card count changes.
 func (r *Round) Exposed(p int) bool { return slices.Contains(r.exposed, p) }
@@ -386,12 +364,12 @@ func (r *Round) unexpose(p int) {
 	r.exposed = slices.DeleteFunc(r.exposed, func(s int) bool { return s == p })
 }
 
-// CallEno lets an exposed player save themselves by calling ENO late (before
+// CallEkkaz lets an exposed player save themselves by calling Ekkaa late (before
 // anyone catches them).
-func (r *Round) CallEno(p int) { r.unexpose(p) }
+func (r *Round) CallEkkaz(p int) { r.unexpose(p) }
 
-// CatchEno has catcher penalise v for not calling ENO.
-func (r *Round) CatchEno(catcher, v int) error {
+// CatchEkkaz has catcher penalise v for not calling Ekkaa.
+func (r *Round) CatchEkkaz(catcher, v int) error {
 	if r.Phase == PhaseOver {
 		return ErrWrongPhase
 	}

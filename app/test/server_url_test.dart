@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:uno_app/net/client.dart';
+import 'package:ekkaz_app/net/client.dart';
 
 void main() {
   test('release builds only accept an encrypted server', () {

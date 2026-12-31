@@ -61,17 +61,17 @@ class UnoCardView extends StatelessWidget {
           angle: -.35,
           child: Container(
             padding: EdgeInsets.symmetric(
-              horizontal: width * .1,
-              vertical: width * .05,
+              horizontal: width * .2,
+              vertical: width * .02,
             ),
             decoration: BoxDecoration(
               color: p.accent,
               borderRadius: BorderRadius.circular(width * .3),
             ),
             child: Text(
-              'ENO',
+              'E',
               style: GoogleFonts.instrumentSerif(
-                fontSize: width * .3,
+                fontSize: width * .5,
                 color: const Color(0xFF1A1410),
                 height: 1,
               ),
@@ -200,9 +200,9 @@ class UnoCardView extends StatelessWidget {
         boxShadow: [
           if (glow)
             const BoxShadow(
-              color: Color(0xFFFFE98A),
-              blurRadius: 13,
-              spreadRadius: 3,
+              color: Color(0x99FFE98A),
+              blurRadius: 7,
+              spreadRadius: 1,
             ),
           if (shadow)
             BoxShadow(

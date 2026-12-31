@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:uno_app/fx/director.dart';
-import 'package:uno_app/fx/events.dart';
-import 'package:uno_app/net/client.dart';
-import 'package:uno_app/net/models.dart';
-import 'package:uno_app/screens/game_screen.dart';
-import 'package:uno_app/screens/results_screen.dart';
-import 'package:uno_app/widgets/round_table.dart';
-import 'package:uno_app/widgets/uno_card_view.dart';
+import 'package:ekkaz_app/fx/director.dart';
+import 'package:ekkaz_app/fx/events.dart';
+import 'package:ekkaz_app/net/client.dart';
+import 'package:ekkaz_app/net/models.dart';
+import 'package:ekkaz_app/screens/game_screen.dart';
+import 'package:ekkaz_app/screens/results_screen.dart';
+import 'package:ekkaz_app/widgets/round_table.dart';
+import 'package:ekkaz_app/widgets/table_layout.dart';
+import 'package:ekkaz_app/widgets/uno_card_view.dart';
 
 /// Records what would be sent to the server.
 class Spy extends GameClient {
   final acks = <int>[];
+  var kaats = 0;
+  @override
+  void catchUno() => kaats++;
   final plays = <String>[];
   @override
   void play(int idx, {String color = '', bool uno = false}) =>
@@ -33,6 +37,7 @@ GameState state({
   String color = 'blue',
   List<int> ranking = const [],
   List<UnoCard>? hand,
+  int catchable = -1,
 }) => GameState(
   seq: seq,
   phase: phase,
@@ -41,7 +46,7 @@ GameState state({
   dir: dir,
   drawCount: 50,
   pending: pending,
-  catchable: -1,
+  catchable: catchable,
   turnLeft: 45,
   turnLimit: 45,
   hand:
@@ -62,9 +67,11 @@ bool locked(WidgetTester t) => t
     .widgetList<AbsorbPointer>(find.byType(AbsorbPointer))
     .any((a) => a.absorbing);
 
-/// Cards in my hand (the only ones 84 px wide).
+/// Cards in my hand (the only ones that wide).
 int inHand() => find
-    .byWidgetPredicate((w) => w is UnoCardView && w.width == 84)
+    .byWidgetPredicate(
+      (w) => w is UnoCardView && w.width == TableLayout.handCard,
+    )
     .evaluate()
     .length;
 
@@ -131,6 +138,33 @@ void main() {
     expect(inHand(), 7);
     expect(c.acks, [1]);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('Kaat beside the Ekkaa button catches who forgot', (t) async {
+    final c = await table(
+      t,
+      state(cards: [7, 1, 1, 1], catchable: 2),
+      reduced: true,
+    );
+    await run(t, 1000);
+    final kaat = t.getRect(find.byKey(const ValueKey('kaat')));
+    final ekkaa = t.getRect(find.text('Ekkaa!'));
+    expect(kaat.right, lessThan(ekkaa.left));
+    expect(kaat.center.dy, greaterThan(t.view.physicalSize.height * .75));
+    // 40% of the big button
+    final size = t.view.physicalSize;
+    expect(
+      kaat.width,
+      closeTo(TableLayout(size, EdgeInsets.zero).unoSize * .4, .1),
+    );
+    await t.tap(find.text('Kaat!'));
+    expect(c.kaats, 1);
+  });
+
+  testWidgets('no Kaat button when I am the one who forgot', (t) async {
+    await table(t, state(cards: [1, 5, 5, 5], catchable: 0), reduced: true);
+    await run(t, 1000);
+    expect(find.text('Kaat!'), findsNothing);
   });
 
   testWidgets('reduced motion reports at once', (t) async {
@@ -330,7 +364,7 @@ void main() {
           expect(seen, isNot(contains('ring')), reason: 'old colour meanwhile');
           seen.add('wheel');
         }
-        if (burst.evaluate().isNotEmpty) seen.add('eno');
+        if (burst.evaluate().isNotEmpty) seen.add('ekkaa');
       }
       expect(d.busy, isFalse);
       // each thing once, in the order it first happened
@@ -362,7 +396,7 @@ void main() {
           pending: 4,
         ),
       ),
-      ['land', 'badge', 'wheel', 'ring', 'eno', 'highlight'],
+      ['land', 'badge', 'wheel', 'ring', 'ekkaa', 'highlight'],
       reason: 'a wild +4 as the second to last card',
     );
     // two penalties in a row: seat 1 stacks, then seat 0 takes the lot
@@ -405,7 +439,7 @@ void main() {
     await run(t);
     // my cards only: the opponents' fans are keyed by number too
     final mine = find.byWidgetPredicate(
-      (w) => w is UnoCardView && w.width == 84,
+      (w) => w is UnoCardView && w.width == TableLayout.handCard,
     );
     Map<Key?, double> places() => {
       for (final e in find.byType(AnimatedPositioned).evaluate())
@@ -437,22 +471,90 @@ void main() {
     await run(t);
   });
 
-  testWidgets('any hand fits between my seat and the ENO button', (t) async {
+  testWidgets('cards always overlap, within the width of four', (t) async {
+    final width = <int, double>{};
+    for (final n in [2, 3, 4, 5, 7, 20]) {
+      // not my turn: nothing is playable
+      await table(t, state(cards: [n, 5, 5, 5], current: 1), reduced: true);
+      await run(t, 1000);
+      final cards = find.byWidgetPredicate(
+        (w) => w is UnoCardView && w.width == TableLayout.handCard,
+      );
+      // between the middles of the end cards, which tilt
+      width[n] = t.getCenter(cards.at(n - 1)).dx - t.getCenter(cards.first).dx;
+      expect(width[n]! / (n - 1), lessThan(TableLayout.handCard * .9));
+      await t.pumpWidget(const SizedBox());
+    }
+    expect(width[3], lessThan(width[4]!));
+    // the tilt moves the middles by a few pixels
+    expect(width[7], closeTo(width[5]!, 12));
+    expect(width[20], closeTo(width[5]!, 12));
+  });
+
+  testWidgets('a playable card stands higher, with room to read it', (t) async {
+    final hand = [
+      for (var i = 0; i < 15; i++) const UnoCard('red', 'number', 1),
+    ];
+    await table(t, state(cards: [15, 5, 5, 5], hand: hand), reduced: true);
+    await run(t, 1000);
+    final cards = find.byWidgetPredicate(
+      (w) => w is UnoCardView && w.width == TableLayout.handCard,
+    );
+    Offset at(int i) => t.getCenter(cards.at(i));
+    // only the first is playable
+    expect(at(1).dx - at(0).dx, greaterThan(35));
+    expect(at(8).dx - at(7).dx, lessThan(25));
+    expect(at(1).dy - at(0).dy, greaterThan(20));
+  });
+
+  testWidgets('tapping a card spreads the cards around it', (t) async {
+    await table(t, state(cards: [15, 5, 5, 5], current: 1), reduced: true);
+    await run(t, 1000);
+    final cards = find.byWidgetPredicate(
+      (w) => w is UnoCardView && w.width == TableLayout.handCard,
+    );
+    double gap(int i) =>
+        t.getCenter(cards.at(i + 1)).dx - t.getCenter(cards.at(i)).dx;
+    expect(gap(7), lessThan(25));
+
+    await t.tapAt(t.getTopLeft(cards.at(7)) + const Offset(4, 20));
+    await run(t, 500);
+    for (var i = 5; i <= 9; i++) {
+      expect(gap(i), greaterThan(35), reason: 'after card $i');
+    }
+    expect(gap(1), lessThan(25));
+    expect(gap(12), lessThan(25));
+
+    // tapped again, they close up
+    await t.tapAt(t.getTopLeft(cards.at(7)) + const Offset(4, 20));
+    await run(t, 500);
+    expect(gap(7), lessThan(25));
+  });
+
+  testWidgets('any hand fits between my seat and the Ekkaa button', (t) async {
     for (final size in const [Size(914.3, 411.4), Size(640, 360)]) {
       for (final n in [20, 40]) {
         await table(t, state(cards: [n, 5, 5, 5]));
         t.view.physicalSize = size;
         await run(t, 2000);
         final cards = find.byWidgetPredicate(
-          (w) => w is UnoCardView && w.width == 84,
+          (w) => w is UnoCardView && w.width == TableLayout.handCard,
         );
         expect(cards, findsNWidgets(n));
         final left = t.getRect(find.byType(MySeat)).right;
-        final right = t.getRect(find.text('ENO!').first).left;
+        final right = t.getRect(find.text('Ekkaa!').first).left;
         for (var i = 0; i < n; i++) {
           final centre = t.getCenter(cards.at(i)).dx;
-          expect(centre - 42, greaterThan(left - 12), reason: '$n at $size');
-          expect(centre + 42, lessThan(right + 12), reason: '$n at $size');
+          expect(
+            centre - TableLayout.handCard / 2,
+            greaterThan(left - 12),
+            reason: '$n at $size',
+          );
+          expect(
+            centre + TableLayout.handCard / 2,
+            lessThan(right + 12),
+            reason: '$n at $size',
+          );
         }
         expect(t.takeException(), isNull);
         await t.pumpWidget(const SizedBox());
@@ -676,7 +778,7 @@ void main() {
     final c = await table(t, state(cards: [9, 7, 7, 7], hand: nine));
     await run(t);
     final mine = find.byWidgetPredicate(
-      (w) => w is UnoCardView && w.width == 84,
+      (w) => w is UnoCardView && w.width == TableLayout.handCard,
     );
     Map<int, double> places() => {
       for (var i = 0; i < mine.evaluate().length; i++)
@@ -737,15 +839,15 @@ void main() {
     for (var i = 0; i < 140; i++) {
       await t.pump(const Duration(milliseconds: 50));
       final wheel = wheels().evaluate().isNotEmpty;
-      final eno = find
+      final ekkaa = find
           .byWidgetPredicate(
             (w) => w is CustomPaint && '${w.painter.runtimeType}' == '_Rays',
           )
           .evaluate()
           .isNotEmpty;
-      expect(wheel && eno, isFalse, reason: 'never two big effects');
+      expect(wheel && ekkaa, isFalse, reason: 'never two big effects');
       picker = picker || wheel;
-      burst = burst || eno;
+      burst = burst || ekkaa;
     }
     expect((picker, burst, d.busy), (true, true, false));
     semantics.dispose();

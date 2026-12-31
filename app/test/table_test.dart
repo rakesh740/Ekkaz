@@ -2,9 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:uno_app/widgets/fan.dart';
-import 'package:uno_app/widgets/quad_transform.dart';
-import 'package:uno_app/widgets/table_layout.dart';
+import 'package:ekkaz_app/widgets/fan.dart';
+import 'package:ekkaz_app/widgets/quad_transform.dart';
+import 'package:ekkaz_app/widgets/table_layout.dart';
 
 const _piles = [
   [Offset(83, 60), Offset(123, 53), Offset(157, 82), Offset(117, 100)],
@@ -36,44 +36,43 @@ void main() {
     }
   });
 
-  test('fan maths for 0, 1, 2, 7, 8 and 20 cards', () {
-    const fanSweep = math.pi / 4;
-    List<Offset> fan(int n, [double facing = 0]) => fanCards(
-      n,
-      radius: 100,
-      facing: facing,
-      sweep: fanSweep,
-      cardWidth: 40,
-    );
-    expect(fan(0), isEmpty);
-    expect(fan(1).single, const Offset(100, 0));
-    for (final p in [...fan(2), ...fan(7)]) {
-      expect(p.distance, closeTo(100, 1e-9)); // on the circle
+  test('fan maths: upright cards in one row', () {
+    List<List<Offset>> fan(int n, [double facing = math.pi / 2]) =>
+        fanCards(n, width: 40, facing: facing);
+    for (var n = 0; n <= 20; n++) {
+      expect(fan(n), hasLength(math.min(n, 5)), reason: '$n');
+    }
+    for (final facing in [0.0, math.pi / 4, math.pi / 2, math.pi]) {
+      for (final q in fan(5, facing)) {
+        expect(q[0].dx, closeTo(q[3].dx, 1e-9)); // sides vertical
+        expect(q[1].dx, closeTo(q[2].dx, 1e-9));
+        expect(q[1].dx, greaterThan(q[0].dx)); // never edge on
+      }
+    }
+    // one row: toward the viewer the feet follow a single shallow curve
+    final feet = [for (final q in fan(5)) (q[2].dy + q[3].dy) / 2];
+    expect(feet[2] - feet[0], inInclusiveRange(1, 8));
+    expect(feet[0], closeTo(feet[4], 1e-9));
+    // from the side of the table it is nearly straight
+    double bend(bool side) {
+      final q = fanCards(5, width: 40, facing: 0, side: side);
+      Offset foot(int i) => (q[i][3] + q[i][2]) / 2;
+      final a = foot(0), b = foot(4), m = foot(2);
+      final line = b - a;
+      final to = m - a;
+      return (line.dx * to.dy - line.dy * to.dx).abs() / line.distance;
     }
 
-    final seven = fan(7);
-    expect(seven.first.direction, closeTo(-fanSweep, 1e-9));
-    expect(seven.last.direction, closeTo(fanSweep, 1e-9));
-    for (final n in [8, 20]) {
-      expect(fan(n), hasLength(n));
-      expect(fan(n).sublist(0, 7), seven);
-    }
-    double past(int n) => (fan(n).last - seven.last).distance;
-    expect(past(8), closeTo(.8, 1e-9)); // .02 of the card
-    expect(past(20), closeTo(6, 1e-9)); // .15, the cap
-    expect(past(60), closeTo(6, 1e-9));
-
-    // top to bottom beside a side seat, left to right under a top one
-    expect(fan(7, math.pi).first.dy, lessThan(0));
-    expect(fan(7, math.pi).first.dx, lessThan(0));
-    expect(fan(7, math.pi / 2).first.dx, lessThan(0));
-    expect(fan(7, math.pi / 2).first.dy, greaterThan(0));
-
-    // standing cards: the bottom edge follows the curve
-    expect(fanSlope(const Offset(0, 100)), 0); // level under the owner
-    expect(fanSlope(const Offset(70, 70)), lessThan(0)); // rises to the right
-    expect(fanSlope(const Offset(-70, 70)), greaterThan(0));
-    expect(fanSlope(const Offset(100, 1)), -fanMaxSlope);
+    expect(bend(true), lessThan(bend(false) / 2));
+    // held to the side it is narrower across than held toward the viewer
+    double across(double facing) =>
+        fan(1, facing).single[1].dx - fan(1, facing).single[0].dx;
+    expect(across(0), lessThan(across(math.pi / 2) * .75));
+    // the left hand's feet rise to the right, the right hand's fall
+    double rise(double facing) =>
+        fan(1, facing).single[2].dy - fan(1, facing).single[3].dy;
+    expect(rise(0), lessThan(0));
+    expect(rise(math.pi), greaterThan(0));
   });
 
   test('layout maps the design space into the safe area', () {

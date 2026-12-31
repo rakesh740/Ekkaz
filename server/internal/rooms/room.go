@@ -10,10 +10,10 @@ import (
 	"time"
 	"unicode"
 
-	"eno-server/internal/bots"
-	"eno-server/internal/game"
-	"eno-server/internal/protocol"
-	"eno-server/internal/stats"
+	"ekkaz-server/internal/bots"
+	"ekkaz-server/internal/game"
+	"ekkaz-server/internal/protocol"
+	"ekkaz-server/internal/stats"
 )
 
 const (
@@ -496,7 +496,7 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 	switch in.Type {
 	case "play_card":
 		held := len(rd.Hands[seat])
-		err = rd.PlayCard(seat, in.Idx, protocol.ParseColor(in.Color), in.Eno)
+		err = rd.PlayCard(seat, in.Idx, protocol.ParseColor(in.Color), in.Ekkaz)
 		if err == nil && held == 1 && len(rd.Hands[seat]) > 1 {
 			// sent as an error because that is what the app shows as a message
 			m.client.sendError(fmt.Sprintf("Last card must be a number: you drew %d cards.", len(rd.Hands[seat])-1))
@@ -507,16 +507,16 @@ func (r *Room) handleGame(m *member, in protocol.In) {
 		err = rd.Pass(seat)
 	case "choose_color":
 		err = rd.ChooseColor(seat, protocol.ParseColor(in.Color))
-	case "call_eno":
+	case "call_ekkaz":
 		moved = false
 		if rd.Exposed(seat) {
-			rd.CallEno(seat)
+			rd.CallEkkaz(seat)
 		} else {
 			err = fmt.Errorf("nothing to call")
 		}
-	case "catch_eno":
+	case "catch_ekkaz":
 		moved = false
-		err = rd.CatchEno(seat, rd.CatchTarget(seat))
+		err = rd.CatchEkkaz(seat, rd.CatchTarget(seat))
 	default:
 		err = fmt.Errorf("unknown message %q", in.Type)
 	}
@@ -600,9 +600,9 @@ func (r *Room) pauseTurnTimer() {
 func (r *Room) playFor(p int) {
 	rd := r.round
 	mv := bots.Decide(rd, p, r.rng)
-	// only real bots forget: a turn played for a human still says ENO for them
-	if r.members[p].bot && mv.Eno && bots.Forgets(r.rng) {
-		mv.Eno = false
+	// only real bots forget: a turn played for a human still says Ekkaa for them
+	if r.members[p].bot && mv.Ekkaz && bots.Forgets(r.rng) {
+		mv.Ekkaz = false
 	}
 	if err := bots.Apply(rd, p, mv); err != nil {
 		// Should never happen (bots only make legal moves); fall back to drawing so the game cannot stall.
@@ -625,7 +625,7 @@ func (r *Room) autoPlay(gen int) {
 }
 
 // scheduleBots arranges the next automatic action: a bot move, the 30-second timer for a
-// human's turn, or a bot catching a missed ENO. It does nothing while animations play.
+// human's turn, or a bot catching a missed Ekkaa. It does nothing while animations play.
 func (r *Room) scheduleBots() {
 	if !r.started || r.round == nil || r.closed || r.gameOver() {
 		r.turnDeadline = time.Time{}
@@ -665,7 +665,7 @@ func (r *Room) scheduleBots() {
 	r.scheduleCatches()
 }
 
-// scheduleCatches has a bot notice each player who forgot ENO, deciding once per
+// scheduleCatches has a bot notice each player who forgot Ekkaa, deciding once per
 // player and leaving the humans a head start. Later moves do not call it off.
 func (r *Room) scheduleCatches() {
 	rd := r.round
@@ -685,7 +685,7 @@ func (r *Room) scheduleCatches() {
 			}
 			for seat, m := range r.members {
 				if seat != vul && !rd.Out(seat) && m.controlledByBot() {
-					if err := rd.CatchEno(seat, vul); err == nil {
+					if err := rd.CatchEkkaz(seat, vul); err == nil {
 						r.afterChange()
 					}
 					return

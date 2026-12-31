@@ -1,4 +1,4 @@
-package com.rakesh.enoadda
+package com.rakesh.ekkazadda
 
 import io.flutter.embedding.android.FlutterActivity
 

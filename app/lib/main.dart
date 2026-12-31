@@ -32,7 +32,7 @@ class _UnoAppState extends State<UnoApp> {
   void initState() {
     super.initState();
     client.loadPrefs();
-    // Show server events ("Sam says ENO!", errors...) as short toasts.
+    // Show server events ("Sam says Ekkaa!", errors...) as short toasts.
     _events = client.events.stream.listen((text) {
       messenger.currentState
         ?..hideCurrentSnackBar()
@@ -55,7 +55,7 @@ class _UnoAppState extends State<UnoApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'ENO Adda',
+      title: 'Ekkaz Adda',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: messenger,
       theme: buildTheme(Brightness.light),

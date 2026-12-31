@@ -1,4 +1,4 @@
-// Package game holds the pure ENO rules: no networking, no timers.
+// Package game holds the pure Ekkaz rules: no networking, no timers.
 // Everything here is deterministic given a random source, which keeps it easy to test.
 package game
 

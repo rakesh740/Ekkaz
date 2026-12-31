@@ -1,6 +1,6 @@
-# ENO Adda
+# Ekkaz Adda
 
-Android ENO for 2–6 players (friends online plus bots). Flutter app + Go server.
+Android Ekkaz for 2–6 players (friends online plus bots). Flutter app + Go server.
 
 ```
 server/   Go WebSocket server. Holds all the rules, runs bots, hides other players' hands.
@@ -23,7 +23,7 @@ Choose the tunnel in `server/config/local.env`:
 |---|---|---|
 | `ngrok` (default) | fixed: your account's dev domain | free ngrok account; monthly limit of 1 GB sent and 20,000 requests |
 | `quick` | **changes on every start**; for trying it out | `brew install cloudflared`, no account |
-| `cloudflare` | fixed; strongest against floods | a domain on Cloudflare: `cloudflared tunnel login`, `cloudflared tunnel create eno`, `cloudflared tunnel route dns eno <host>`, set `PUBLIC_HOST` and `CF_NAME` |
+| `cloudflare` | fixed; strongest against floods | a domain on Cloudflare: `cloudflared tunnel login`, `cloudflared tunnel create ekkaz`, `cloudflared tunnel route dns ekkaz <host>`, set `PUBLIC_HOST` and `CF_NAME` |
 
 With `ngrok`, requests the server refuses still count towards the monthly limit, so someone who
 finds the address could use it up and take the game offline until the next month. See usage on the
@@ -52,7 +52,7 @@ runs; closing the lid or losing the internet still ends the games.
 ## 2. Share the app
 With the server running:
 ```
-scripts/build-apk.sh local     # -> dist/eno-<version>-and-arm64.apk
+scripts/build-apk.sh local     # -> dist/ekkaz-<version>-and-arm64.apk
 ```
 The APK is for 64-bit ARM phones on Android 7.0 or newer. It will not install on 32-bit phones (not
 supported yet) and leaves out Intel ones, such as Intel-based emulators or Chromebooks.
@@ -62,7 +62,7 @@ The server address is built into the APK and cannot be changed in the app. With 
 
 To work on the app with an emulator, without a tunnel:
 ```
-cd server && ENO_DEV=1 go run ./cmd/server
+cd server && EKKAZ_DEV=1 go run ./cmd/server
 cd app && flutter run
 ```
 
@@ -74,7 +74,7 @@ cd app && flutter run
    Everyone else is ranked by fewest cards left. The results screen shows a 1st/2nd/3rd podium and the rest below.
 5. You have **30 seconds** per turn. If the timer runs out the server plays a move for you.
 
-See every screen (with fake data, no server needed): `cd app && flutter run -t lib/gallery_main.dart`.
+See every screen (with fake data, no server needed): `cd app && flutter run -t lib/gallery_main.dart`. Open a screen, then use the arrows in its top right corner to step through the others. None of this is in the APK.
 Saved screenshots are in `screenshots/`.
 
 ## Later: move the server to a host
@@ -104,7 +104,7 @@ Other hosts work too: run `server/Dockerfile` behind HTTPS and set the settings 
 ## APK for the internet server
 ```
 scripts/build-apk.sh wss://<your-app-name>.fly.dev/ws
-# -> dist/eno-internet-<version>-and-arm64.apk
+# -> dist/ekkaz-internet-<version>-and-arm64.apk
 ```
 This puts the server address and app key into the APK. The key is in `app/release.env.json`
 (not in git). Back that file up. This build refuses unencrypted `ws://` servers.
@@ -123,8 +123,8 @@ This puts the server address and app key into the APK. The key is in `app/releas
 ## Monitoring
 - **On the laptop:** `scripts/status.sh`.
 - **Is it up:** point an uptime service (such as UptimeRobot) at `/healthz` so you get an alert.
-- **Graphs (Fly):** `fly dashboard` -> Metrics -> Grafana, the `eno_*` series.
+- **Graphs (Fly):** `fly dashboard` -> Metrics -> Grafana, the `ekkaz_*` series.
 - **By hand:** `curl -H "Authorization: Bearer <METRICS_TOKEN>" https://<your-app-name>.fly.dev/metrics`
 - **Logs:** `fly logs`. JSON lines for rooms, games, refused connections, and totals every 5 minutes.
-- Worth a look: `eno_panics_total` above 0 (a bug), or fast growth in `eno_rejected_total` or
-  `eno_failed_joins_total` (someone probing).
+- Worth a look: `ekkaz_panics_total` above 0 (a bug), or fast growth in `ekkaz_rejected_total` or
+  `ekkaz_failed_joins_total` (someone probing).

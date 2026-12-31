@@ -1,16 +1,20 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:uno_app/net/client.dart';
-import 'package:uno_app/net/models.dart';
-import 'package:uno_app/screens/game_screen.dart';
-import 'package:uno_app/screens/lobby_screen.dart';
-import 'package:uno_app/screens/results_screen.dart';
-import 'package:uno_app/widgets/avatar.dart';
-import 'package:uno_app/widgets/opponent_fan.dart';
-import 'package:uno_app/widgets/opponent_seat.dart';
-import 'package:uno_app/widgets/uno_card_view.dart';
+import 'package:ekkaz_app/net/client.dart';
+import 'package:ekkaz_app/net/models.dart';
+import 'package:ekkaz_app/screens/game_screen.dart';
+import 'package:ekkaz_app/screens/lobby_screen.dart';
+import 'package:ekkaz_app/screens/results_screen.dart';
+import 'package:ekkaz_app/widgets/avatar.dart';
+import 'package:ekkaz_app/widgets/opponent_fan.dart';
+import 'package:ekkaz_app/widgets/opponent_seat.dart';
+import 'package:ekkaz_app/widgets/table_layout.dart';
+import 'package:ekkaz_app/widgets/turn_marker.dart';
+import 'package:ekkaz_app/widgets/uno_card_view.dart';
 
 /// The bounding box of a widget as painted, perspective and tilt included.
 Rect painted(WidgetTester tester, Element e) {
@@ -33,13 +37,66 @@ Rect painted(WidgetTester tester, Element e) {
       );
 }
 
-/// Fails unless the card's side edges are vertical and it is not scaled or in
-/// perspective. The top and bottom edges may slant.
+/// Fails unless the card stands upright: its side edges are vertical.
 void expectStanding(Element e, String reason) {
-  final m = (e.renderObject! as RenderBox).getTransformTo(null).storage;
-  expect([m[2], m[3], m[4], m[6], m[7]], everyElement(0), reason: reason);
-  expect(m[1].abs(), lessThanOrEqualTo(.7 + 1e-6), reason: reason);
-  expect([m[0], m[5]], everyElement(closeTo(1, 1e-6)), reason: reason);
+  final c = corners(e);
+  expect(c[0].dx, closeTo(c[3].dx, .01), reason: reason);
+  expect(c[1].dx, closeTo(c[2].dx, .01), reason: reason);
+  expect(c[3].dy, greaterThan(c[0].dy), reason: reason);
+}
+
+/// From [p] to the nearest point of [e] as drawn, tilted or not; 0 inside it.
+double distance(Offset p, Element e) {
+  final box = e.renderObject! as RenderBox;
+  if (box.size.contains(box.globalToLocal(p))) return 0;
+  final w = box.size.width, h = box.size.height;
+  final c = [
+    for (final o in [Offset.zero, Offset(w, 0), Offset(w, h), Offset(0, h)])
+      box.localToGlobal(o),
+  ];
+  return [
+    for (var i = 0; i < 4; i++) toSegment(p, c[i], c[(i + 1) % 4]),
+  ].reduce(math.min);
+}
+
+double toSegment(Offset p, Offset a, Offset b) {
+  final d = b - a, v = p - a;
+  final s = ((v.dx * d.dx + v.dy * d.dy) / d.distanceSquared).clamp(0.0, 1.0);
+  return (v - d * s).distance;
+}
+
+/// The corners of [e] as drawn, tilted or bent.
+List<Offset> corners(Element e) {
+  final box = e.renderObject! as RenderBox;
+  final w = box.size.width, h = box.size.height;
+  return [
+    for (final o in [Offset.zero, Offset(w, 0), Offset(w, h), Offset(0, h)])
+      box.localToGlobal(o),
+  ];
+}
+
+List<Offset> square(Rect r) => [
+  r.topLeft,
+  r.topRight,
+  r.bottomRight,
+  r.bottomLeft,
+];
+
+/// Whether two convex shapes overlap by more than half a pixel.
+bool overlap(List<Offset> a, List<Offset> b) {
+  for (final shape in [a, b]) {
+    for (var i = 0; i < shape.length; i++) {
+      final edge = shape[(i + 1) % shape.length] - shape[i];
+      final n = Offset(-edge.dy, edge.dx) / edge.distance;
+      final p = [for (final c in a) c.dx * n.dx + c.dy * n.dy];
+      final q = [for (final c in b) c.dx * n.dx + c.dy * n.dy];
+      if (p.reduce(math.max) <= q.reduce(math.min) + .5 ||
+          q.reduce(math.max) <= p.reduce(math.min) + .5) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 Rect union(Iterable<Rect> r) => r.reduce((a, b) => a.expandToInclude(b));
@@ -54,7 +111,7 @@ MaterialApp still(Widget home, {Key? key}) => MaterialApp(
   home: home,
 );
 
-GameClient client(int opponents, int cards, int mine) {
+GameClient client(int opponents, int cards, int mine, {int catchable = -1}) {
   const names = ['Rakesh', 'Robo', 'Pixel', 'Turbo', 'Nova', 'Byte'];
   const colors = ['red', 'yellow', 'green', 'blue'];
   return GameClient()
@@ -66,7 +123,7 @@ GameClient client(int opponents, int cards, int mine) {
       dir: 1,
       drawCount: 50,
       pending: 0,
-      catchable: -1,
+      catchable: catchable,
       turnLeft: 30,
       turnLimit: 45,
       hand: [
@@ -157,12 +214,73 @@ void main() {
   });
 
   for (final screen in screens.entries) {
+    testWidgets('the Kaat button is clear at ${screen.key}', (tester) async {
+      tester.view.physicalSize = screen.value;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final problems = <String>[];
+      for (var opp = 1; opp <= 5; opp++) {
+        for (var seat = 1; seat <= opp; seat++) {
+          for (final cards in [1, 7, 20]) {
+            final tag = '$opp opp, seat $seat, $cards cards';
+            await tester.pumpWidget(
+              still(
+                key: ValueKey(tag),
+                GameScreen(client: client(opp, cards, 15, catchable: seat)),
+              ),
+            );
+            await tester.pump(const Duration(seconds: 3)); // let the deal end
+            await tester.pump(const Duration(seconds: 3));
+            final circle = tester.getRect(find.byKey(const ValueKey('kaat')));
+            final tap = tester.getSize(
+              find
+                  .ancestor(
+                    of: find.byKey(const ValueKey('kaat')),
+                    matching: find.byType(GestureDetector),
+                  )
+                  .first,
+            );
+            expect(tap.shortestSide, greaterThanOrEqualTo(40), reason: tag);
+            final screenRect = Offset.zero & screen.value;
+            if (screenRect.intersect(circle) != circle) {
+              problems.add('$tag: off screen $circle');
+            }
+            for (final other in [
+              ...find.byType(UnoCardView).evaluate(),
+              ...find.byType(Avatar).evaluate(),
+              ...find.text('Ekkaa!').evaluate(),
+              // the label under it, the padding included
+              ...find
+                  .ancestor(
+                    of: find.text('No Ekkaa!'),
+                    matching: find.byType(Container),
+                  )
+                  .evaluate()
+                  .take(1),
+              ...find.bySemanticsLabel('Draw pile').evaluate(),
+              ...find.byIcon(Icons.arrow_back_rounded).evaluate(),
+            ]) {
+              final gap = distance(circle.center, other) - circle.width / 2;
+              if (gap < -.5) {
+                problems.add(
+                  '$tag: over ${other.widget.runtimeType} by '
+                  '${(-gap).toStringAsFixed(1)}',
+                );
+              }
+            }
+          }
+        }
+      }
+      expect(problems, isEmpty, reason: problems.take(25).join('\n'));
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('nothing overlaps at ${screen.key}', (tester) async {
       tester.view.physicalSize = screen.value;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final problems = <String>[];
-      // the first seven cards of every fan, to compare 7, 8 and 20 cards
+      // the outline of every fan, to compare 7, 8 and 20 cards
       final spreads = <String, List<Rect>>{};
 
       for (var opp = 1; opp <= 5; opp++) {
@@ -180,6 +298,8 @@ void main() {
 
             final fans = <List<Rect>>[]; // every card, per opponent
             final owners = <Rect>[]; // avatar (the name is on it)
+            final shapes = <List<List<Offset>>>[]; // the fans as drawn
+            final markers = <Rect>[]; // the turn marker, at each opponent
             for (final seat in find.byType(OpponentSeat).evaluate()) {
               Iterable<Element> under(Finder f) => find
                   .descendant(
@@ -189,9 +309,8 @@ void main() {
                   .evaluate();
               final elements = under(find.byType(UnoCardView)).toList();
               final backs = [for (final e in elements) painted(tester, e)];
-              expect(backs, hasLength(cards), reason: tag);
+              expect(backs, hasLength(math.min(cards, 5)), reason: tag);
               for (final e in elements) {
-                expectStanding(e, tag);
                 expect(e.size, elements.first.size, reason: tag);
               }
               final box = painted(
@@ -205,24 +324,53 @@ void main() {
               );
               expect(under(find.text('$cards')), isEmpty, reason: 'a count');
               fans.add(backs);
+              shapes.add([for (final e in elements) corners(e)]);
 
-              final fan =
-                  under(find.byType(OpponentFan)).single.widget as OpponentFan;
               final avatar = painted(tester, under(find.byType(Avatar)).single);
-              // the avatar is the middle of the circle the cards are on; the
-              // top seats hold theirs a little above it
               final side = seat.widget as OpponentSeat;
-              final middle =
-                  avatar.center - Offset(0, side.spec.fanLift * side.t.k);
-              for (var i = 0; i < backs.length; i++) {
-                final d = (backs[i].center - middle).distance;
+              final mid = side.t.map(TableLayout.tableCenter, Anchor.center);
+              final hand = union(backs);
+              final anchor = side.spec.anchor;
+              if (anchor == Anchor.topSeat && side.spec.swapped) {
                 expect(
-                  d,
-                  i < 7
-                      ? closeTo(fan.radius, .01)
-                      : closeTo(fan.radius, fan.cardWidth * .15),
-                  reason: '$tag: card $i off the circle',
+                  hand.right,
+                  lessThanOrEqualTo(avatar.left),
+                  reason: '$tag: the hand is on the left of this avatar',
                 );
+              } else if (anchor == Anchor.topSeat) {
+                expect(
+                  hand.left,
+                  greaterThanOrEqualTo(avatar.right),
+                  reason: '$tag: the hand is on the right across the table',
+                );
+              } else {
+                expect(
+                  hand.center.dx,
+                  anchor == Anchor.leftSeat
+                      ? greaterThan(avatar.right)
+                      : lessThan(avatar.left),
+                  reason: '$tag: not facing the middle',
+                );
+              }
+              // where the turn marker lies when it points at this player
+              final angle = anchor == Anchor.leftSeat
+                  ? math.pi
+                  : anchor == Anchor.rightSeat
+                  ? 0.0
+                  : (avatar.center - mid).direction;
+              markers.add(
+                Rect.fromCircle(
+                  center: TurnMarker.spot(
+                    angle,
+                    mid,
+                    side.t.k,
+                    double.infinity,
+                  ),
+                  radius: TurnMarker.width / 2 * side.t.k,
+                ),
+              );
+              for (var i = 0; i < backs.length; i++) {
+                expectStanding(elements[i], '$tag: card $i');
                 // cards may only tuck just behind a corner of their owner; a
                 // slanted card does not fill its bounding box, so sample it
                 final box = elements[i].renderObject! as RenderBox;
@@ -241,15 +389,16 @@ void main() {
                 }
               }
 
-              if (cards >= 7) {
+              if (cards >= 5) {
+                // the same space for the hand, however many cards
                 final key = '$opp/$mine/${fans.length}';
-                final first = backs.sublist(0, 7);
-                final before = spreads.putIfAbsent(key, () => first);
-                for (var i = 0; i < 7; i++) {
+                final ends = [union(backs), union(backs)];
+                final before = spreads.putIfAbsent(key, () => ends);
+                for (var i = 0; i < 2; i++) {
                   expect(
-                    (first[i].topLeft - before[i].topLeft).distance,
+                    (ends[i].topLeft - before[i].topLeft).distance,
                     lessThan(.01),
-                    reason: '$tag: card $i moved',
+                    reason: '$tag: the arch changed',
                   );
                 }
               }
@@ -257,52 +406,81 @@ void main() {
                 union([
                   avatar,
                   for (final e in under(find.byType(Text)))
-                    if ((e.widget as Text).data != 'ENO') painted(tester, e),
+                    if (!['E', '$cards'].contains((e.widget as Text).data))
+                      painted(tester, e),
                 ]),
               );
               expect(owners.last, avatar, reason: '$tag: name off the avatar');
+            }
+
+            // three across the table: room between them to tell whose is whose
+            if (opp == 5) {
+              final k = math.min(
+                screen.value.width / 700,
+                screen.value.height / 393,
+              );
+              final across = [
+                for (var i = 1; i <= 3; i++) union([owners[i], ...fans[i]]),
+              ]..sort((a, b) => a.left.compareTo(b.left));
+              for (var i = 1; i < across.length; i++) {
+                expect(
+                  across[i].left - across[i - 1].right,
+                  greaterThan(45 * k),
+                  reason: '$tag: top players $i too close',
+                );
+              }
             }
 
             // my avatar and name, the UNO button, the draw pile, the discard
             final all = find.byType(Avatar).evaluate().toList();
             final me = painted(tester, all.last);
             final you = painted(tester, find.text('You').evaluate().single);
-            final uno = painted(tester, find.text('ENO!').evaluate().single);
-            final draw = painted(
-              tester,
-              find.bySemanticsLabel('Draw pile').evaluate().single,
-            );
+            final uno = painted(tester, find.text('Ekkaa!').evaluate().single);
             final hand = [
               for (final e in find.byType(UnoCardView).evaluate())
-                if ((e.widget as UnoCardView).width == 84) painted(tester, e),
+                if ((e.widget as UnoCardView).width == TableLayout.handCard)
+                  corners(e),
+            ];
+            // the other cards on the table: the piles
+            final theirs = {
+              ...find
+                  .descendant(
+                    of: find.byType(OpponentSeat),
+                    matching: find.byType(UnoCardView),
+                  )
+                  .evaluate(),
+            };
+            final piles = [
+              for (final e in find.byType(UnoCardView).evaluate())
+                if ((e.widget as UnoCardView).width != TableLayout.handCard &&
+                    !theirs.contains(e))
+                  corners(e),
             ];
             final screenRect = Offset.zero & screen.value;
             final fixed = {
-              'my avatar': me.expandToInclude(you),
-              'ENO button': uno,
-              'draw pile': draw,
+              'my avatar': square(me.expandToInclude(you)),
+              'Ekkaa button': square(uno),
+              'draw pile': corners(
+                find.bySemanticsLabel('Draw pile').evaluate().single,
+              ),
+              for (var i = 0; i < piles.length; i++) 'pile card $i': piles[i],
             };
 
-            void apart(String a, Rect x, String b, Rect y) {
-              final o = x.intersect(y);
-              if (o.width > .5 && o.height > .5) {
-                problems.add(
-                  '$tag: $a over $b by '
-                  '${o.width.toStringAsFixed(1)}x${o.height.toStringAsFixed(1)}',
-                );
-              }
+            void apart(String a, List<Offset> x, String b, List<Offset> y) {
+              if (overlap(x, y)) problems.add('$tag: $a over $b');
             }
 
-            for (var i = 0; i < fans.length; i++) {
-              for (final card in fans[i]) {
-                if (!screenRect.contains(card.topLeft) ||
-                    !screenRect.contains(card.bottomRight)) {
+            for (var i = 0; i < shapes.length; i++) {
+              for (final card in shapes[i]) {
+                if (!card.every(screenRect.inflate(.5).contains)) {
                   problems.add('$tag: fan $i off screen $card');
                 }
-                for (var j = 0; j < fans.length; j++) {
-                  if (j != i) apart('fan $i', card, 'owner $j', owners[j]);
+                for (var j = 0; j < shapes.length; j++) {
+                  if (j != i) {
+                    apart('fan $i', card, 'owner $j', square(owners[j]));
+                  }
                   if (j > i) {
-                    for (final other in fans[j]) {
+                    for (final other in shapes[j]) {
                       apart('fan $i', card, 'fan $j', other);
                     }
                   }
@@ -314,11 +492,19 @@ void main() {
                   apart('fan $i', card, 'my hand', h);
                 }
               }
+              final owner = square(owners[i]);
+              for (var j = 0; j < markers.length; j++) {
+                final marker = square(markers[j]);
+                apart('owner $i', owner, 'marker $j', marker);
+                for (final card in shapes[i]) {
+                  apart('fan $i', card, 'marker $j', marker);
+                }
+              }
               for (final f in fixed.entries) {
-                apart('owner $i', owners[i], f.key, f.value);
+                apart('owner $i', owner, f.key, f.value);
               }
               for (final h in hand) {
-                apart('owner $i', owners[i], 'my hand', h);
+                apart('owner $i', owner, 'my hand', h);
               }
             }
             expect(tester.takeException(), isNull, reason: tag);

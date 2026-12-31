@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../net/client.dart';
 import '../theme.dart';
+import 'animation_test_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final GameClient client;
@@ -70,7 +72,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     _Fan(),
                     const SizedBox(height: 28),
                     Text(
-                      'Eno',
+                      'Ekkaz',
                       textAlign: TextAlign.center,
                       style: displayStyle(context, size: 84),
                     ),
@@ -105,6 +107,21 @@ class _HomeScreenState extends State<HomeScreen> {
                             ? null
                             : () => setState(() => _joining = true),
                       ),
+                      // for development only: not in the release APK
+                      if (!kReleaseMode) ...[
+                        const SizedBox(height: 12),
+                        Pill(
+                          'Test animations',
+                          primary: false,
+                          onTap: _busy
+                              ? null
+                              : () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => const AnimationTestScreen(),
+                                  ),
+                                ),
+                        ),
+                      ],
                     ] else ...[
                       TextField(
                         controller: _code,

@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"eno-server/internal/gate"
-	"eno-server/internal/stats"
+	"ekkaz-server/internal/gate"
+	"ekkaz-server/internal/stats"
 )
 
 // Room codes use letters and digits, without look-alikes (0/O, 1/I).

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"eno-server/internal/game"
-	"eno-server/internal/protocol"
+	"ekkaz-server/internal/game"
+	"ekkaz-server/internal/protocol"
 )
 
 func fakeClient() *Client {

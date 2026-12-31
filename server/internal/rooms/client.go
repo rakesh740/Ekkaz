@@ -10,8 +10,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"eno-server/internal/protocol"
-	"eno-server/internal/stats"
+	"ekkaz-server/internal/protocol"
+	"ekkaz-server/internal/stats"
 )
 
 // What one connection may send. The app sends a few messages per turn.

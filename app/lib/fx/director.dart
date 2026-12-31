@@ -7,19 +7,11 @@ import 'package:flutter/scheduler.dart';
 import '../net/client.dart';
 import '../net/models.dart';
 import '../theme.dart';
+import '../widgets/pile.dart';
 import '../widgets/table_layout.dart';
 import 'effects.dart';
 import 'events.dart';
 import 'fx.dart';
-
-/// A card on the discard pile, with the tilt it was dropped with.
-class Landed {
-  final int id;
-  final UnoCard card;
-  final double angle;
-  final Offset shift; // design px
-  const Landed(this.id, this.card, this.angle, this.shift);
-}
 
 /// The colour picker, while it is up.
 class ColorAsk {
@@ -92,13 +84,22 @@ class Director extends ChangeNotifier {
   Rect? myPlayFrom;
   int? myPlayIdx;
 
-  /// Who has called ENO and still holds one card.
+  /// Who has called Ekkaa and still holds one card.
   final calledLast = <int>{};
 
   /// Who is sulking after a skip or a penalty, numbered so a repeat restarts.
   final sulking = <int, int>{};
   final _sulkTimers = <int, Timer>{};
   int _sulks = 0;
+
+  /// Leaves only the card in play on the pile, for the animation test screen.
+  void clearPile() {
+    final v = view;
+    if (busy || v == null) return;
+    pile.clear();
+    _land(v.top);
+    _changed();
+  }
 
   /// Effects that failed and were skipped, for the tests.
   static int dropped = 0;
@@ -214,7 +215,6 @@ class Director extends ChangeNotifier {
     if (g == null || view == null || busy || idx >= handIds.length) return;
     final card = view!.hand[idx];
     final id = handIds[idx];
-    final angle = (_random.nextDouble() - .5) * .7;
     final start = from ?? fx.rect('card$id');
     fx.speed = reducedMotion ? 0 : 1;
     _flown = _Flown(g, idx, card);
@@ -227,20 +227,20 @@ class Director extends ChangeNotifier {
       handIds = [...handIds]..removeAt(idx);
       glow.clear();
       _player(g.you, cards: (c) => math.max(0, c - 1));
-      final pileAt = fx.rect('pile');
+      final t = layout;
+      final to = _aim(card);
       try {
-        if (start != null && pileAt != null) {
+        if (start != null && t != null) {
           await fx.playCard(
             card,
             start,
-            pileAt,
-            width: 84,
-            toWidth: pileAt.width * .9,
-            angle: angle,
+            PileSpot(t),
+            to,
+            width: TableLayout.handCard,
           );
         }
       } finally {
-        _land(card, angle);
+        _put(to);
         view = view!.copyWith(top: card);
         _changed();
       }
@@ -471,15 +471,28 @@ class Director extends ChangeNotifier {
     handIds = [...handIds, id];
   }
 
-  void _land(UnoCard card, [double angle = 0]) {
+  /// Where the next card will lie: turned 60° right or left, at random, from
+  /// the one on top.
+  Landed _aim(UnoCard card) {
     final n = ++_landings;
     double r(int k) =>
         ((n * k) % 97) / 97 - .5; // stable pseudo-random in -.5..+.5
-    pile.add(
-      Landed(n, card, angle + r(41) * .5, Offset(r(53) * 12, r(29) * 10)),
+    final turn = pile.isEmpty ? 0 : (_random.nextBool() ? 1 : -1);
+    return Landed(
+      n,
+      card,
+      pile.isEmpty ? 0 : pile.last.angle + turn * math.pi / 3,
+      Offset(r(53) * 12, r(29) * 10),
+      turn,
     );
+  }
+
+  void _put(Landed landed) {
+    pile.add(landed);
     if (pile.length > _pileMax) pile.removeAt(0);
   }
+
+  void _land(UnoCard card) => _put(_aim(card));
 
   void _sulk(int seat) {
     _sulkTimers[seat]?.cancel();
@@ -499,7 +512,6 @@ class Director extends ChangeNotifier {
 
   /// The work for one event of state [g], whose hand has the ids [ids].
   Future<void> Function() _step(FxEvent e, GameState g, List<int> ids) {
-    final angle = (_random.nextDouble() - .5) * .7;
     return () async {
       final t = layout;
       if (t == null || view == null) return;
@@ -525,7 +537,7 @@ class Director extends ChangeNotifier {
           shuffling = true;
           _changed();
           try {
-            if (draw != null) await fx.shuffle(center, draw.center, 56 * k);
+            if (draw != null) await fx.shuffle(center, draw.center, 64 * k);
           } finally {
             shuffling = false;
             showDraw = true;
@@ -548,7 +560,7 @@ class Director extends ChangeNotifier {
           var got = 0;
           try {
             if (draw != null) {
-              await fx.deal(draw.center, targets, 34 * k, (i) {
+              await fx.deal(draw.center, targets, 39 * k, (i) {
                 final s = seats[i];
                 if (s == g.you && got < g.hand.length) {
                   _take(g.hand[got], ids[got]);
@@ -567,12 +579,13 @@ class Director extends ChangeNotifier {
           }
 
         case FxType.flip:
+          final to = _aim(g.top);
           try {
-            if (draw != null && pileAt != null) {
-              await fx.flip(g.top, draw.center, pileAt, angle);
+            if (draw != null) {
+              await fx.flip(g.top, draw.center, PileSpot(t), to);
             }
           } finally {
-            _land(g.top, angle);
+            _put(to);
             showDiscard = true;
             dealing = false;
             view = view!.copyWith(top: g.top, color: g.color, dir: g.dir);
@@ -601,22 +614,22 @@ class Director extends ChangeNotifier {
               ? null
               : Rect.fromCenter(
                   center: fanRect.center,
-                  width: 30 * k,
-                  height: 45 * k,
+                  width: 35 * k,
+                  height: 52 * k,
                 );
+          final to = _aim(e.card!);
           try {
-            if (from != null && pileAt != null) {
+            if (from != null) {
               await fx.playCard(
                 e.card!,
                 from,
-                pileAt,
-                width: mine ? 84 : 32 * k,
-                toWidth: pileAt.width * .9,
-                angle: angle,
+                PileSpot(t),
+                to,
+                width: mine ? TableLayout.handCard : SeatSpec.cardWidth * k,
               );
             }
           } finally {
-            _land(e.card!, angle);
+            _put(to);
             glow.clear();
             view = view!.copyWith(top: e.card);
             _changed();

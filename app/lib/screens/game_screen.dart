@@ -20,7 +20,10 @@ import 'results_screen.dart';
 
 class GameScreen extends StatefulWidget {
   final GameClient client;
-  const GameScreen({super.key, required this.client});
+
+  /// Hands the table's director to the animation test screen.
+  final void Function(Director director)? onDirector;
+  const GameScreen({super.key, required this.client, this.onDirector});
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -42,6 +45,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    widget.onDirector?.call(_director);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
@@ -174,7 +178,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                               height: TableLayout.barH,
                               child: _bottomBar(t, me, safe),
                             ),
-                            // above the ENO button, clear of the table's rim
+                            // above the Ekkaa button, clear of the table's rim
                             if (g.phase == 'drawn' && g.myTurn && !me.finished)
                               Positioned(
                                 right:
@@ -393,33 +397,16 @@ class _Actions extends StatelessWidget {
     required this.onUno,
   });
 
-  /// Kept even when empty, so the hand does not jump when a pill appears.
-  static const pillW = 84.0;
   static const margin = 10.0, bottom = 8.0; // from the corner of the screen
 
   @override
   Widget build(BuildContext context) {
     // Once you are out of cards there is nothing left to do but watch.
     if (g.me.finished) return const SizedBox(width: 8);
-    final canCatch = g.catchable != -1 && g.catchable != g.you;
-    final iAmCatchable = g.catchable == g.you;
-    final unoLit = unoArmed || iAmCatchable;
-    final light = Theme.of(context).copyWith(brightness: Brightness.light);
-
-    // the pills sit on bright scenery, so they are always the light-theme ones
-    Widget pill(String label, VoidCallback onTap, {IconData? icon}) => Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: SizedBox(
-        height: 32,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Theme(
-            data: light,
-            child: Pill(label, height: 32, icon: icon, onTap: onTap),
-          ),
-        ),
-      ),
-    );
+    final unoLit = unoArmed || g.catchable == g.you;
+    final canKaat = g.catchable != -1 && g.catchable != g.you;
+    final kaat = unoSize * .4; // of the circle
+    final tap = math.max(40.0, kaat);
 
     return Padding(
       padding: const EdgeInsets.only(right: margin, bottom: bottom),
@@ -427,20 +414,13 @@ class _Actions extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          // kept when empty, so the hand does not move when the button comes
           SizedBox(
-            width: pillW,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.end,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (canCatch)
-                  pill(
-                    'Catch ${g.players[g.catchable].name}!',
-                    client.catchUno,
-                    icon: Icons.flag_rounded,
-                  ),
-              ],
-            ),
+            width: tap,
+            height: tap,
+            child: canKaat
+                ? _KaatButton(size: kaat, onTap: client.catchUno)
+                : null,
           ),
           const SizedBox(width: 6),
           GestureDetector(
@@ -503,24 +483,28 @@ class _Actions extends StatelessWidget {
                       ),
                     ),
                   ),
-                  Center(
-                    child: Transform.rotate(
-                      angle: -.14,
-                      child: Text(
-                        'ENO!',
-                        style: GoogleFonts.dmSans(
-                          fontSize: unoSize * .27,
-                          fontWeight: FontWeight.w900,
-                          fontStyle: FontStyle.italic,
-                          color: const Color(0xFFFFE23F),
-                          height: 1,
-                          shadows: const [
-                            Shadow(blurRadius: 3, color: Color(0xFF5A0A06)),
-                            Shadow(
-                              offset: Offset(2, 2),
-                              color: Color(0xFF5A0A06),
-                            ),
-                          ],
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: unoSize * .08),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Transform.rotate(
+                        angle: -.14,
+                        child: Text(
+                          'Ekkaa!',
+                          style: GoogleFonts.dmSans(
+                            fontSize: unoSize * .27,
+                            fontWeight: FontWeight.w900,
+                            fontStyle: FontStyle.italic,
+                            color: const Color(0xFFFFE23F),
+                            height: 1,
+                            shadows: const [
+                              Shadow(blurRadius: 3, color: Color(0xFF5A0A06)),
+                              Shadow(
+                                offset: Offset(2, 2),
+                                color: Color(0xFF5A0A06),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -533,6 +517,50 @@ class _Actions extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Catches the player who forgot to call: "No Ekkaa!" is on their avatar.
+class _KaatButton extends StatelessWidget {
+  final double size; // of the circle; the area around it takes taps too
+  final VoidCallback onTap;
+  const _KaatButton({required this.size, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Center(
+        child: Container(
+          key: const ValueKey('kaat'),
+          width: size,
+          height: size,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFE81C16), Color(0xFFEE3B12)],
+            ),
+            border: Border.all(color: const Color(0xFFFFE23F), width: 2),
+            boxShadow: const [BoxShadow(blurRadius: 6, color: Colors.black54)],
+          ),
+          child: FittedBox(
+            child: Text(
+              'Kaat!',
+              style: GoogleFonts.dmSans(
+                fontWeight: FontWeight.w900,
+                fontStyle: FontStyle.italic,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Ends my turn after drawing.
@@ -603,16 +631,17 @@ class _Hand extends StatefulWidget {
 }
 
 class _HandState extends State<_Hand> {
-  static const w = 84.0;
+  static const w = TableLayout.handCard;
 
   /// My cards hang off the bottom of the screen: only the top 80% shows.
-  static const sink = w * 1.5 * .2;
+  static const sink = TableLayout.handSink;
 
   /// Cards close up, or make room, over this long.
   static const slide = Duration(milliseconds: 240);
 
   // cards are remembered by id: their places change as the hand does
   int? _sel; // tapped card: it rises, its left/right neighbours rise a little
+  int? _open; // the cards around this one are spread; still while dragging
   int? _drag; // card currently being dragged
   Offset _dragOff =
       Offset.zero; // how far the finger has dragged the card (x right, y down)
@@ -620,7 +649,7 @@ class _HandState extends State<_Hand> {
   @override
   void didUpdateWidget(covariant _Hand old) {
     super.didUpdateWidget(old);
-    if (widget.g.hand.length != old.g.hand.length) _sel = null;
+    if (widget.g.hand.length != old.g.hand.length) _sel = _open = null;
     if (_drag != null && !widget.director.handIds.contains(_drag)) {
       _drag = null;
       _dragOff = Offset.zero;
@@ -630,7 +659,7 @@ class _HandState extends State<_Hand> {
   /// Pull a card this far toward the table to play it.
   static const playDistance = 70.0;
 
-  void _tap(int id) => setState(() => _sel = _sel == id ? null : id);
+  void _tap(int id) => setState(() => _sel = _open = _sel == id ? null : id);
 
   /// Hand positions in display order: cards of the same color sit together
   /// (numbers first, then actions), wilds at the end. Values are indices into g.hand.
@@ -662,7 +691,8 @@ class _HandState extends State<_Hand> {
     setState(() {
       _drag = null;
       _dragOff = Offset.zero;
-      _sel = play ? null : id; // a card that was not played stays highlighted
+      // a card that was not played stays highlighted
+      _sel = _open = play ? null : id;
     });
     final idx = widget.director.handIds.indexOf(id);
     if (play && idx >= 0) {
@@ -679,28 +709,57 @@ class _HandState extends State<_Hand> {
     final sel = _sel == null
         ? -1
         : shownOrder.indexWhere((i) => ids[i] == _sel);
+    final open = _open == null
+        ? -1
+        : shownOrder.indexWhere((i) => ids[i] == _open);
 
     return LayoutBuilder(
       builder: (context, box) {
-        // a gentle fan: at most .2 rad at the ends, however big the hand
-        final perCard = n <= 1 ? 0.0 : math.min(.075, .4 / (n - 1));
+        // a gentle fan: the ends lean no further than in a hand of four
+        final perCard = n <= 1 ? 0.0 : math.min(.075, 3 * .075 / (n - 1));
         // the fan leans the end cards outward; keep that much free each side
         final lean = math.min((n - 1) / 2 * perCard, .5);
         final pad = math.max(
           16.0,
           w / 2 * math.cos(lean) + w * 2.4 * math.sin(lean) - w / 2 + 4,
         );
-        // Centred under the table while the corners stay readable there, else
-        // the whole width. Any number of cards fits: they just overlap more.
+        // Never wider than four cards side by side: more than that squeeze
+        // into the same width. Centred under the table if there is room there.
+        const widest = 4 * w;
+        // however few, each card lies over the one before it
+        const apart = .75; // of a card's width, at most
         final mid0 = widget.center;
         final centred = 2 * math.min(mid0, box.maxWidth - mid0) - 2 * pad;
-        final fits = centred >= w + (n - 1) * 28.0;
-        final room = fits ? centred : box.maxWidth - 2 * pad;
+        final fits = centred >= math.min(widest, w + (n - 1) * 28.0);
+        final room = math.min(widest, fits ? centred : box.maxWidth - 2 * pad);
         final step = n <= 1
             ? 0.0
-            : math.max(0.0, math.min(w * .6, (room - w) / (n - 1)));
-        final total = w + (n - 1) * step;
-        final left0 = fits ? mid0 - total / 2 : (box.maxWidth - total) / 2;
+            : math.max(0.0, math.min(w * apart, (room - w) / (n - 1)));
+        // A playable card, and a tapped one with two either side, open up
+        // enough to be read, beyond that width if need be; only the screen
+        // holds them back.
+        final extra = [
+          for (var i = 0; i < n - 1; i++)
+            widget.director.glow.contains(ids[shownOrder[i]]) ||
+                    (open >= 0 && (i - open).abs() <= 2)
+                ? math.max(0.0, w * .5 - step)
+                : 0.0,
+        ];
+        final packed = w + (n - 1) * step;
+        final wanted = extra.fold(0.0, (a, b) => a + b);
+        final spare = math.max(0.0, box.maxWidth - 2 * pad - packed);
+        final share = wanted > spare ? spare / wanted : 1.0;
+        final lefts = [0.0];
+        for (var i = 0; i < n - 1; i++) {
+          lefts.add(lefts[i] + step + extra[i] * share);
+        }
+        final total = w + (n <= 1 ? 0.0 : lefts.last);
+        final left0 = fits
+            ? (mid0 - total / 2).clamp(
+                pad,
+                math.max(pad, box.maxWidth - pad - total),
+              )
+            : (box.maxWidth - total) / 2;
 
         Widget cardAt(int i) {
           final idx = shownOrder[i];
@@ -715,19 +774,19 @@ class _HandState extends State<_Hand> {
           final tilt = (i - mid) * perCard;
           final dragging = _drag == id;
           final lift = dragging
-              ? 30 - _dragOff.dy
+              ? 44 - _dragOff.dy
               : chosen
-              ? 30.0
-              : near
-              ? (ok ? 15.0 : 10.0)
+              ? 44.0
               : ok
-              ? 15.0
+              ? TableLayout.playableLift
+              : near
+              ? 10.0
               : 0.0;
           return AnimatedPositioned(
             key: ValueKey(id),
             duration: dragging ? Duration.zero : slide,
             curve: Curves.easeOut,
-            left: left0 + i * step + (dragging ? _dragOff.dx : 0),
+            left: left0 + lefts[i] + (dragging ? _dragOff.dx : 0),
             bottom: lift - sink - widget.safeBottom,
             width: w,
             child: Semantics(

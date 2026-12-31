@@ -4,7 +4,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"eno-server/internal/game"
+	"ekkaz-server/internal/game"
 )
 
 // Every bot-only game, for every table size, must finish with the right winners
@@ -21,7 +21,7 @@ func TestBotOnlyGamesAlwaysFinish(t *testing.T) {
 					t.Fatalf("n=%d seed=%d: bot %d made illegal move: %v", n, seed, p, err)
 				}
 				if v := r.CatchTarget(-1); v != -1 && ShouldCatch(rng) {
-					_ = r.CatchEno(r.NextSeat(v), v)
+					_ = r.CatchEkkaz(r.NextSeat(v), v)
 				}
 			}
 			if r.Phase != game.PhaseOver {

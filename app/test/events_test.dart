@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:uno_app/fx/events.dart';
-import 'package:uno_app/net/models.dart';
+import 'package:ekkaz_app/fx/events.dart';
+import 'package:ekkaz_app/net/models.dart';
 
 GameState state({
   String phase = 'play',
@@ -128,7 +128,7 @@ void main() {
       'lastCard',
       'turn',
     ]);
-    // a wild as the second to last card: the wheel before "ENO!"
+    // a wild as the second to last card: the wheel before "Ekkaa!"
     expect(
       names(
         eventsBetween(

@@ -11,6 +11,7 @@ import '../theme.dart';
 import '../screens/results_screen.dart' show ordinal;
 import 'avatar.dart';
 import 'opponent_seat.dart';
+import 'pile.dart';
 import 'quad_transform.dart';
 import 'table_background.dart';
 import 'table_layout.dart';
@@ -41,23 +42,17 @@ class RoundTable extends StatefulWidget {
 }
 
 // Card quads in design coordinates (TL TR BR BL).
-const _drawQuad = [
+const _drawShape = [
   Offset(28, 60),
   Offset(68, 53),
   Offset(102, 82),
   Offset(62, 100),
 ];
-
-/// The discard pile's card, this much bigger than its base shape.
-const _discardScale = 1.35;
-const _discardShape = [
-  Offset(1.75, -42.25),
-  Offset(45.75, -16.25),
-  Offset(-13.25, 41.75),
-  Offset(-54.25, 11.75),
-];
-final _discardQuad = [
-  for (final p in _discardShape) TableLayout.tableCenter + p * _discardScale,
+const _drawScale = 1.15; // about its middle
+const _drawShift = Offset(-12, 20);
+final _drawQuad = [
+  for (final p in _drawShape)
+    _middle(_drawShape) + (p - _middle(_drawShape)) * _drawScale + _drawShift,
 ];
 
 Offset _middle(List<Offset> q) => (q[0] + q[1] + q[2] + q[3]) / 4;
@@ -119,8 +114,13 @@ class _RoundTableState extends State<RoundTable> {
             clockwise: g.dir == 1,
             center: center,
             k: k,
-            // a playable card stands 116 px up from the bottom of the screen
-            maxY: t.screen.height - 116 - (TurnMarker.depth / 2 + 3) * k,
+            // clear of a raised card of mine
+            maxY:
+                t.screen.height -
+                (TableLayout.handCard * 1.5 -
+                    TableLayout.handSink +
+                    TableLayout.playableLift) -
+                (TurnMarker.depth / 2 + 3) * k,
             slide: d.fx.speed <= 0
                 ? Duration.zero
                 : Duration(milliseconds: (350 / d.fx.speed).round()),
@@ -156,11 +156,10 @@ class _RoundTableState extends State<RoundTable> {
   double _toward(int seat) {
     final spec = _seats[seat];
     if (spec == null) return math.pi / 2; // mine
-    if (spec.avatar.dy == TableLayout.seatY) {
-      return spec.avatar.dx < TableLayout.centerX ? math.pi : 0;
-    }
+    if (spec.anchor == Anchor.leftSeat) return math.pi;
+    if (spec.anchor == Anchor.rightSeat) return 0;
     final to =
-        t.map(spec.avatar, spec.anchor) -
+        OpponentSeat.place(spec, t, _Seat.ringGap).avatar -
         t.map(TableLayout.tableCenter, Anchor.center);
     return math.atan2(to.dy, to.dx);
   }
@@ -175,7 +174,7 @@ class _RoundTableState extends State<RoundTable> {
       fanKey: d.fx.key('fan${pl.seat}'),
       seat: _Seat(
         pl: pl,
-        size: t.avatar * spec.scale,
+        size: t.avatar,
         you: false,
         active: g.current == pl.seat,
         catchable: g.catchable == pl.seat,
@@ -210,25 +209,11 @@ class _Discard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final k = layout.k;
-    final q = layout.quad(_discardQuad, Anchor.center);
-    final size = _cardSize(q);
-
-    Matrix4 scattered(Landed o, double drift) {
-      final c = Offset(size.width / 2, size.height / 2);
-      return Matrix4.translationValues(
-          o.shift.dx * k * drift,
-          o.shift.dy * k * drift,
-          0,
-        )
-        ..multiply(quadMatrix(size, q))
-        ..multiply(Matrix4.translationValues(c.dx, c.dy, 0))
-        ..multiply(Matrix4.rotationZ(o.angle))
-        ..multiply(Matrix4.translationValues(-c.dx, -c.dy, 0));
-    }
+    final spot = PileSpot(layout);
+    final size = spot.size;
 
     final badge = layout.map(TableLayout.badge, Anchor.center);
-    final at = _middle(q);
+    final at = _middle(spot.quad);
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -248,8 +233,8 @@ class _Discard extends StatelessWidget {
             width: size.width,
             height: size.height,
             child: Transform(
-              // the top card sits squarely on its spot, turned as it landed
-              transform: scattered(o, o == pile.last ? 0 : 1),
+              // each card stays just as it landed
+              transform: spot.matrix(o),
               child: UnoCardView(card: o.card, width: size.width),
             ),
           ),
@@ -300,7 +285,7 @@ class _DrawPile extends StatelessWidget {
     final k = layout.k;
     final q = layout.quad(_drawQuad, Anchor.drawPile);
     final size = _cardSize(q);
-    final hint = layout.map(const Offset(63, 40), Anchor.drawPile);
+    final hint = layout.map(const Offset(63, 40) + _drawShift, Anchor.drawPile);
     final at = _middle(q);
 
     Widget tappable(Widget child) => GestureDetector(
@@ -677,7 +662,7 @@ class MySeat extends StatelessWidget {
 
 // ---------------- a seat at the table ----------------
 
-/// Avatar with the name under it (and the countdown, place or "No ENO!").
+/// Avatar with the name under it (and the countdown, place or "No Ekkaa!").
 class _Seat extends StatelessWidget {
   final Player pl;
   final double size;
@@ -757,6 +742,7 @@ class _Seat extends StatelessWidget {
             width: size + 2 * ringGap,
             height: size + 2 * ringGap,
             child: Stack(
+              clipBehavior: Clip.none, // "No Ekkaa!" is wider than an avatar
               alignment: Alignment.center,
               children: [
                 // 30-second countdown, draining around whoever must act
@@ -813,7 +799,7 @@ class _Seat extends StatelessWidget {
                     child: _sticker(
                       const Color(0xFFFFE23F),
                       const Text(
-                        'ENO!',
+                        'Ekkaa!',
                         style: TextStyle(
                           fontSize: 9,
                           height: 1,
@@ -852,7 +838,7 @@ class _Seat extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        'No ENO!',
+                        'No Ekkaa!',
                         style: GoogleFonts.jetBrainsMono(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,

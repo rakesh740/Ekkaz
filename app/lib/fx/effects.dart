@@ -6,6 +6,8 @@ import 'package:google_fonts/google_fonts.dart';
 import '../net/models.dart';
 import '../theme.dart';
 import '../widgets/uno_card_view.dart';
+import '../widgets/pile.dart';
+import '../widgets/quad_transform.dart';
 import 'fx.dart';
 import 'wheel.dart';
 
@@ -66,6 +68,15 @@ Widget _at(
       ),
     ),
   ),
+);
+
+/// [child], [size] px big, bent onto the screen quad [q].
+Widget _lying(Size size, List<Offset> q, Widget child) => Positioned(
+  left: 0,
+  top: 0,
+  width: size.width,
+  height: size.height,
+  child: Transform(transform: quadMatrix(size, q), child: child),
 );
 
 Widget _layers(List<Widget> children) => Positioned.fill(
@@ -191,52 +202,63 @@ extension Effects on Fx {
     );
   }
 
-  /// Lift, grow, and arc onto the pile, landing turned by [angle].
+  /// One throw: off [from] in a single move that slows into [to]'s place on
+  /// the pile, spinning flat like a flicked card.
   Future<void> playCard(
     UnoCard card,
     Rect from,
-    Rect to, {
+    PileSpot spot,
+    Landed to, {
     required double width,
-    required double toWidth,
-    double angle = 0,
   }) {
-    final lifted = from.center - const Offset(0, 22);
-    return run(400, (t) {
-      final up = Curves.easeOut.transform(_part(t, 0, .25));
-      final fly = Curves.easeInOutCubic.transform(_part(t, .25, 1));
-      final at = fly == 0
-          ? Offset.lerp(from.center, lifted, up)!
-          : arc(lifted, to.center, fly);
-      final end = toWidth / width;
-      return _at(
-        at,
-        UnoCardView(card: card, width: width),
-        scale: (1 + .35 * up) * (1 - fly) + end * fly,
-        angle: angle * fly + math.sin(fly * math.pi) * .3,
+    // about one turn, in the direction it ends up turned from the card below
+    final spin =
+        to.turn * 2 * math.pi +
+        math.atan2(math.sin(to.angle), math.cos(to.angle));
+    final end = spot.middle(to);
+    final face = UnoCardView(card: card, width: spot.size.width);
+    return run(550, (t) {
+      final u = Curves.easeOutCubic.transform(t);
+      return _lying(
+        spot.size,
+        spot.flying(
+          to,
+          at: arc(from.center, end, u),
+          angle: spin * u,
+          // flat early, so that it spins lying down
+          lay: Curves.easeInOut.transform(_part(t, 0, .5)),
+          width: width,
+          scale: 1 + .25 * math.sin(u * math.pi),
+        ),
+        face,
       );
     });
   }
 
   /// The first discard: off the draw pile, turning over on its way to [to].
-  Future<void> flip(UnoCard card, Offset from, Rect to, double angle) {
-    final width = to.width * .9;
+  Future<void> flip(UnoCard card, Offset from, PileSpot spot, Landed to) {
+    final end = spot.middle(to);
     return run(450, (t) {
       final u = Curves.easeInOutCubic.transform(t);
       // narrowed by clipping, like the dealt cards
       final share = (1 - 2 * u).abs();
-      return _layers([
-        _at(
-          arc(from, to.center, u),
-          ClipRect(
-            clipper: _Middle(share),
-            child: u < .5
-                ? UnoCardView(back: true, width: width)
-                : UnoCardView(card: card, width: width),
-          ),
-          angle: angle * u,
+      return _lying(
+        spot.size,
+        spot.flying(
+          to,
+          at: arc(from, end, u),
+          angle: to.angle * u,
+          lay: u,
+          width: spot.size.width * .9,
           scale: 1 + .2 * math.sin(u * math.pi),
         ),
-      ]);
+        ClipRect(
+          clipper: _Middle(share),
+          child: u < .5
+              ? UnoCardView(back: true, width: spot.size.width)
+              : UnoCardView(card: card, width: spot.size.width),
+        ),
+      );
     });
   }
 
@@ -505,7 +527,7 @@ extension Effects on Fx {
     );
   }
 
-  /// A soft glow, light rays and flying shards around "ENO!", which then
+  /// A soft glow, light rays and flying shards around "Ekkaa!", which then
   /// shrinks and sticks to the avatar.
   Future<void> lastCard(Offset at, Offset avatar, double k) => run(1100, (t) {
     final go = Curves.easeInCubic.transform(_part(t, .68, 1));
@@ -541,20 +563,20 @@ extension Effects on Fx {
       ),
       _at(
         arc(at, avatar, go, 30),
-        fxText('ENO!', 54 * k, const Color(0xFFE81C16)),
+        fxText('Ekkaa!', 54 * k, const Color(0xFFE81C16)),
         scale: slam(t, 1100) * (1 - .7 * go),
         angle: -.12,
       ),
     ]);
   });
 
-  /// "Caught!" stamped on the player who forgot.
+  /// "Kaat!" stamped on the player who forgot.
   Future<void> caught(Offset at, double k) => run(
     800,
     (t) => _layers([
       _at(
         at,
-        fxText('Caught!', 36 * k, const Color(0xFFD51A12)),
+        fxText('Kaat!', 36 * k, const Color(0xFFD51A12)),
         scale: slam(t, 800),
         angle: -.22,
         opacity: 1 - _part(t, .85, 1),

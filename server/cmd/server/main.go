@@ -1,7 +1,7 @@
-// Command server runs the ENO game server. Settings come from the environment:
+// Command server runs the Ekkaz game server. Settings come from the environment:
 //
-//	APP_KEY           key(s) the app must send, comma separated (required unless ENO_DEV=1)
-//	ENO_DEV=1         local development: no key needed
+//	APP_KEY           key(s) the app must send, comma separated (required unless EKKAZ_DEV=1)
+//	EKKAZ_DEV=1         local development: no key needed
 //	METRICS_TOKEN     if set, /metrics is served to "Authorization: Bearer <token>"
 //	METRICS_ADDR      if set, /metrics is also served on this private port, no token
 //	CLIENT_IP_HEADER  header the proxy puts the caller's address in (Fly-Client-IP, X-Forwarded-For)
@@ -21,10 +21,10 @@ import (
 	"syscall"
 	"time"
 
-	"eno-server/internal/gate"
-	"eno-server/internal/rooms"
-	"eno-server/internal/server"
-	"eno-server/internal/stats"
+	"ekkaz-server/internal/gate"
+	"ekkaz-server/internal/rooms"
+	"ekkaz-server/internal/server"
+	"ekkaz-server/internal/stats"
 )
 
 const minKeyLen = 24
@@ -73,8 +73,8 @@ func main() {
 	}
 	if len(keys) == 0 {
 		// refuse to start rather than go on the internet open by mistake
-		if os.Getenv("ENO_DEV") != "1" {
-			fail("set APP_KEY, or ENO_DEV=1 for local development")
+		if os.Getenv("EKKAZ_DEV") != "1" {
+			fail("set APP_KEY, or EKKAZ_DEV=1 for local development")
 		}
 		slog.Warn("development mode: no app key, anyone can connect")
 	}

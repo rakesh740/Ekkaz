@@ -10,11 +10,11 @@ import (
 	"strings"
 	"sync"
 
-	"eno-server/internal/stats"
+	"ekkaz-server/internal/stats"
 )
 
 // KeyHeader carries the app key on the WebSocket upgrade request.
-const KeyHeader = "X-ENO-Key"
+const KeyHeader = "X-Ekkaz-Key"
 
 type Config struct {
 	// Keys the app may present. Several allow a new key to be rolled out while

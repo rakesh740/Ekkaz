@@ -20,53 +20,32 @@ class Anchor {
 class SeatSpec {
   final Offset avatar; // centre
   final Anchor anchor;
-  final double cardWidth, scale;
 
-  /// How far above its arc the hand is held, leaving room under it.
-  final double fanLift;
+  /// The hand stands where it would with the avatar at [avatar], but the avatar
+  /// is on its other side, to the right of it.
+  final bool swapped;
 
-  /// The side of the avatar the hand is on (0 is right, a quarter turn is
-  /// down) and how far round it seven cards go to either side.
-  final double facing, sweep;
-  const SeatSpec(
-    this.avatar,
-    this.anchor, {
-    required this.facing,
-    required this.sweep,
-    this.cardWidth = 32,
-    this.scale = 1,
-    this.fanLift = 0,
-  });
+  const SeatSpec(this.avatar, this.anchor, {this.swapped = false});
 
-  /// From the edge of the avatar to the middle of each card.
-  static const fanGap = 30.0;
+  /// How wide the cards of every opponent's hand are.
+  static const cardWidth = 44.0;
 
-  // the side seats share the table centre's height; their hands stand round the
-  // lower, inner side of the avatar
-  static const _side = 30 * math.pi / 180;
-  static const left = SeatSpec(
-    Offset(63, TableLayout.seatY),
-    Anchor.leftSeat,
-    facing: 32 * math.pi / 180,
-    sweep: _side,
-  );
+  /// From the edge of the avatar to the middle of the hand.
+  static const fanGap = 33.0;
+
+  static const left = SeatSpec(Offset(45, TableLayout.seatY), Anchor.leftSeat);
   static const right = SeatSpec(
-    Offset(637, TableLayout.seatY),
+    Offset(655, TableLayout.seatY + 14),
     Anchor.rightSeat,
-    facing: 148 * math.pi / 180,
-    sweep: _side,
   );
 
-  // smaller, so the hand fits between them and the discard pile
-  static SeatSpec _top(double x) => SeatSpec(
-    Offset(x, 38),
-    Anchor.topSeat,
-    facing: math.pi / 2,
-    sweep: 55 * math.pi / 180,
-    cardWidth: 28,
-    scale: .75,
-    fanLift: 5.5,
-  );
+  // across the table: [x] is the avatar, with the hand on its right
+  static SeatSpec _top(double x, [double y = 36]) =>
+      SeatSpec(Offset(x, y), Anchor.topSeat);
+
+  // top right: the same hand, with the avatar on its other side
+  static SeatSpec _topRight(double x, double y) =>
+      SeatSpec(Offset(x, y), Anchor.topSeat, swapped: true);
 
   /// Seats for [m] opponents, in turn order (from my left, clockwise).
   static List<SeatSpec> forOpponents(int m) => switch (m) {
@@ -74,8 +53,9 @@ class SeatSpec {
     1 => [_top(350)],
     2 => const [left, right],
     3 => [left, _top(350), right],
-    4 => [left, _top(235), _top(465), right],
-    _ => [left, _top(200), _top(350), _top(500), right],
+    4 => [left, _top(195, 48), _topRight(490, 52), right],
+    // the outer two well apart, and lower as the table curves
+    _ => [left, _top(122, 54), _top(348, 36), _topRight(565, 70), right],
   };
 }
 
@@ -86,9 +66,16 @@ class TableLayout {
   /// The one table centre: discard pile, arrows, side seats and my hand.
   static const centerX = 350.0, centerY = 183.3;
 
-  /// The side seats' height: a little above the pile's.
+  /// The left seat's height, a little above the pile's; the right one is lower.
   static const seatY = 180.0;
   static const tableCenter = Offset(centerX, centerY);
+
+  /// My cards: their width, and how much of their height is below the screen.
+  static const handCard = 84.0;
+  static const handSink = handCard * 1.5 * .2;
+
+  /// How far a playable card of mine is raised.
+  static const playableLift = 28.0;
 
   /// The "+4" owed, beside the discard pile.
   static const badge = Offset(420, 143.3);

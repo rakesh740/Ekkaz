@@ -37,19 +37,19 @@ func Write(w io.Writer) {
 	gauge := func(name string, v int64) { fmt.Fprintf(w, "# TYPE %s gauge\n%s %d\n", name, name, v) }
 	counter := func(name string, v int64) { fmt.Fprintf(w, "# TYPE %s counter\n%s %d\n", name, name, v) }
 
-	gauge("eno_connections", Connections.Load())
-	gauge("eno_rooms", Rooms.Load())
-	gauge("eno_goroutines", int64(runtime.NumGoroutine()))
-	gauge("eno_heap_bytes", int64(mem.HeapAlloc))
-	gauge("eno_uptime_seconds", int64(time.Since(started).Seconds()))
-	counter("eno_connections_total", ConnectionsTotal.Load())
-	counter("eno_messages_total", Messages.Load())
-	counter("eno_rooms_created_total", RoomsCreated.Load())
-	counter("eno_games_started_total", GamesStarted.Load())
-	counter("eno_panics_total", Panics.Load())
-	counter("eno_dropped_flood_total", DroppedFlood.Load())
-	counter("eno_failed_joins_total", FailedJoins.Load())
-	fmt.Fprintln(w, "# TYPE eno_rejected_total counter")
+	gauge("ekkaz_connections", Connections.Load())
+	gauge("ekkaz_rooms", Rooms.Load())
+	gauge("ekkaz_goroutines", int64(runtime.NumGoroutine()))
+	gauge("ekkaz_heap_bytes", int64(mem.HeapAlloc))
+	gauge("ekkaz_uptime_seconds", int64(time.Since(started).Seconds()))
+	counter("ekkaz_connections_total", ConnectionsTotal.Load())
+	counter("ekkaz_messages_total", Messages.Load())
+	counter("ekkaz_rooms_created_total", RoomsCreated.Load())
+	counter("ekkaz_games_started_total", GamesStarted.Load())
+	counter("ekkaz_panics_total", Panics.Load())
+	counter("ekkaz_dropped_flood_total", DroppedFlood.Load())
+	counter("ekkaz_failed_joins_total", FailedJoins.Load())
+	fmt.Fprintln(w, "# TYPE ekkaz_rejected_total counter")
 	for _, r := range []struct {
 		reason string
 		v      int64
@@ -59,6 +59,6 @@ func Write(w io.Writer) {
 		{"rate", RejectedRate.Load()},
 		{"capacity", RejectedCapacity.Load()},
 	} {
-		fmt.Fprintf(w, "eno_rejected_total{reason=%q} %d\n", r.reason, r.v)
+		fmt.Fprintf(w, "ekkaz_rejected_total{reason=%q} %d\n", r.reason, r.v)
 	}
 }

@@ -13,7 +13,7 @@ enum FxType {
   color, // a wild: [color] was chosen
   ring, // the colour or direction on the table changes now
   penalty, // [seat] now owes [n] cards: only the badge says so
-  lastCard, // [seat] called ENO
+  lastCard, // [seat] called Ekkaa
   caught, // [seat] was caught without calling
   finished, // [seat] played their last card
 }
@@ -70,7 +70,7 @@ int _after(GameState g, int from) {
 }
 
 /// What happened between [prev] and [next], in the order to show it: the card
-/// lands, its effect, the wheel, the new ring, "ENO!", and last the turn. The
+/// lands, its effect, the wheel, the new ring, "Ekkaa!", and last the turn. The
 /// server only sends states, so everything is read from the difference.
 List<FxEvent> eventsBetween(GameState? prev, GameState next) {
   if (prev == null || prev.over) {

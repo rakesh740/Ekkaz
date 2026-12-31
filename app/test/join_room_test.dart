@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:uno_app/net/client.dart';
-import 'package:uno_app/screens/home_screen.dart';
-import 'package:uno_app/theme.dart';
+import 'package:ekkaz_app/net/client.dart';
+import 'package:ekkaz_app/screens/home_screen.dart';
+import 'package:ekkaz_app/theme.dart';
 
 void main() {
   testWidgets('Join room is enabled once four characters are typed', (

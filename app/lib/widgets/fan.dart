@@ -1,47 +1,81 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-/// This many cards spread round the arc; the rest stack on the last of them.
-const fanSpread = 7;
+/// The most cards of a hand that are drawn.
+const fanSpread = 5;
 
-/// How much of a circle's depth shows: the table is seen at an angle.
-const _tip = .6;
-const fanMaxSlope = .7;
+/// How much of a depth on the felt shows: the fans are seen from 45 degrees.
+const _tip = .7;
 
-/// How far the top and bottom edges of a card standing at [at] on its owner's
-/// circle drop per pixel to the right. Its side edges stay vertical.
-double fanSlope(Offset at) =>
-    (-_tip * at.dx / at.dy).clamp(-fanMaxSlope, fanMaxSlope);
-
-/// Where the middle of each card of a hand of [n] goes, seen from the middle of
-/// its owner's avatar: on a circle of [radius] around it, spread about the angle
-/// [facing] (0 is right, a quarter turn is down), [sweep] to either side for a
-/// hand of seven.
-List<Offset> fanCards(
+/// Where the cards of a hand of [n] stand, [width] wide, when the hand is held
+/// out toward [facing] (0 is right, a quarter turn is down): one row, evenly
+/// spaced on a curve that bows out that way. Sides stay vertical. A hand held
+/// from the [side] of the table is nearly straight, and faces the middle more
+/// squarely.
+///
+/// Each card is its corners (TL TR BR BL), seen from the middle of the fan.
+List<List<Offset>> fanCards(
   int n, {
-  required double radius,
+  required double width,
   required double facing,
-  required double sweep,
-  required double cardWidth,
+  bool side = false,
 }) {
-  // top to bottom beside a side seat, left to right under a top one
-  final turn = math.cos(facing) > .5 ? 1.0 : -1.0;
-  final step = sweep * 2 / (fanSpread - 1);
-  final spread = math.min(n, fanSpread);
-  double angle(int i) => facing + turn * (i - (spread - 1) / 2) * step;
-  final stackStep = n > fanSpread
-      ? math.min(cardWidth * .02, cardWidth * .15 / (n - fanSpread))
-      : 0.0;
-  Offset at(int i) {
-    if (i < fanSpread) return Offset.fromDirection(angle(i), radius);
-    // carry straight on from the seventh, along the circle
-    final last = angle(fanSpread - 1);
-    return Offset.fromDirection(last, radius) +
-        Offset.fromDirection(
-          last + turn * math.pi / 2,
-          stackStep * (i - fanSpread + 1),
-        );
+  // Turned only partly from the viewer, so that a fan held out to the side is
+  // seen at three quarters rather than edge on.
+  final aside = math.atan2(
+    math.sin(facing - math.pi / 2),
+    math.cos(facing - math.pi / 2),
+  );
+  final yaw = math.pi / 2 + aside * (side ? .7 : .55);
+  final bow = side ? .05 : .2;
+  // on screen: along the felt across the fan, and out the way it faces
+  Offset across(double a) => Offset(math.sin(a), -math.cos(a) * _tip);
+  final out = Offset(math.cos(yaw), math.sin(yaw) * _tip);
+  final height = width * 1.35;
+
+  // [s] is the place across the fan: -1 and 1 are the ends of a full hand
+  List<Offset> card(double s) {
+    final foot =
+        across(yaw) * (s * width * .8) -
+        out * (s * s * width * bow) +
+        Offset(0, height / 2);
+    final half = across(yaw - s * .2) * (width / 2);
+    final up = Offset(0, height);
+    return [foot - half - up, foot + half - up, foot + half, foot - half];
   }
 
-  return [for (var i = 0; i < n; i++) at(i)];
+  final shown = math.min(n, fanSpread);
+  return [for (var i = 0; i < shown; i++) card((i - (shown - 1) / 2) / 2)];
+}
+
+/// The box round every corner of [cards].
+Rect fanBounds(List<List<Offset>> cards) => [
+  for (final quad in cards)
+    for (final p in quad) Rect.fromPoints(p, p),
+].reduce((a, b) => a.expandToInclude(b));
+
+/// How far out along [facing] the middle of [cards] has to be for none of them
+/// to reach into the square of half-side [half] about their owner.
+double fanClearance(List<List<Offset>> cards, double facing, double half) {
+  final d = Offset.fromDirection(facing);
+  double dot(Offset a, Offset b) => a.dx * b.dx + a.dy * b.dy;
+  var need = 0.0;
+  for (final quad in cards) {
+    // a card is clear as soon as any one side of it or of the square parts them
+    var least = double.infinity;
+    for (final side in [
+      const Offset(1, 0),
+      const Offset(0, 1),
+      for (final e in [quad[1] - quad[0], quad[3] - quad[0]])
+        Offset(-e.dy, e.dx) / e.distance,
+    ]) {
+      final n = dot(side, d) < 0 ? -side : side;
+      if (dot(n, d) < 1e-6) continue;
+      final low = quad.map((p) => dot(p, n)).reduce(math.min);
+      final reach = half * (n.dx.abs() + n.dy.abs());
+      least = math.min(least, (reach - low) / dot(n, d));
+    }
+    need = math.max(need, least);
+  }
+  return need;
 }

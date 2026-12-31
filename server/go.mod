@@ -1,4 +1,4 @@
-module eno-server
+module ekkaz-server
 
 go 1.26
 

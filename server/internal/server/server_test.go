@@ -11,9 +11,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"eno-server/internal/gate"
-	"eno-server/internal/protocol"
-	"eno-server/internal/rooms"
+	"ekkaz-server/internal/gate"
+	"ekkaz-server/internal/protocol"
+	"ekkaz-server/internal/rooms"
 )
 
 const key = "test-key"

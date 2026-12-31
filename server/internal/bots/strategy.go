@@ -6,7 +6,7 @@ package bots
 import (
 	"math/rand"
 
-	"eno-server/internal/game"
+	"ekkaz-server/internal/game"
 )
 
 type ActionKind int
@@ -22,7 +22,7 @@ type Move struct {
 	Kind  ActionKind
 	Idx   int        // hand index for ActPlay
 	Color game.Color // chosen color for wilds / ActChooseColor
-	Eno   bool       // call ENO together with the play
+	Ekkaz bool       // call Ekkaa together with the play
 }
 
 // Decide returns the bot's move. It must only be called when it is player p's turn to act.
@@ -49,17 +49,17 @@ func Decide(r *game.Round, p int, rng *rand.Rand) Move {
 	}
 }
 
-// Forgets reports whether a bot going down to one card forgets to call ENO, so
+// Forgets reports whether a bot going down to one card forgets to call Ekkaa, so
 // that there is sometimes a bot to catch.
 func Forgets(rng *rand.Rand) bool { return rng.Intn(4) == 0 }
 
-// ShouldCatch reports whether a bot notices that someone forgot to call ENO.
+// ShouldCatch reports whether a bot notices that someone forgot to call Ekkaa.
 // Bots are a little slow so humans have a fair chance to catch first.
 func ShouldCatch(rng *rand.Rand) bool { return rng.Intn(3) != 0 }
 
 func playMove(r *game.Round, p, idx int, rng *rand.Rand) Move {
 	c := r.Hands[p][idx]
-	m := Move{Kind: ActPlay, Idx: idx, Eno: len(r.Hands[p]) == 2}
+	m := Move{Kind: ActPlay, Idx: idx, Ekkaz: len(r.Hands[p]) == 2}
 	if c.Kind == game.Wild || c.Kind == game.Wild4 {
 		rest := make([]game.Card, 0, len(r.Hands[p])-1)
 		rest = append(rest, r.Hands[p][:idx]...)

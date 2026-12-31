@@ -7,9 +7,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"eno-server/internal/gate"
-	"eno-server/internal/rooms"
-	"eno-server/internal/stats"
+	"ekkaz-server/internal/gate"
+	"ekkaz-server/internal/rooms"
+	"ekkaz-server/internal/stats"
 )
 
 // Metrics writes the counters.
