@@ -52,7 +52,7 @@ runs; closing the lid or losing the internet still ends the games.
 ## 2. Share the app
 With the server running:
 ```
-scripts/build-apk.sh local     # -> dist/ekkaz-<version>-and-arm64.apk
+scripts/build-apk.sh local     # -> dist/ekkaz-<version>-arm64.apk
 ```
 The APK is for 64-bit ARM phones on Android 7.0 or newer. It will not install on 32-bit phones (not
 supported yet) and leaves out Intel ones, such as Intel-based emulators or Chromebooks.
@@ -104,7 +104,7 @@ Other hosts work too: run `server/Dockerfile` behind HTTPS and set the settings 
 ## APK for the internet server
 ```
 scripts/build-apk.sh wss://<your-app-name>.fly.dev/ws
-# -> dist/ekkaz-internet-<version>-and-arm64.apk
+# -> dist/ekkaz-internet-<version>-arm64.apk
 ```
 This puts the server address and app key into the APK. The key is in `app/release.env.json`
 (not in git). Back that file up. This build refuses unencrypted `ws://` servers.

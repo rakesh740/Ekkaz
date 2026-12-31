@@ -32,8 +32,8 @@ flutter build apk --release \
   --dart-define=EKKAZ_SERVER="$url"
 # the file name says the version and which phones it installs on
 version="$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)"
-out="ekkaz-$version-and-arm64.apk"
-[ "$name" = local ] || out="ekkaz-internet-$version-and-arm64.apk"
+out="ekkaz-$version-arm64.apk"
+[ "$name" = local ] || out="ekkaz-internet-$version-arm64.apk"
 mkdir -p "$root/dist"
 cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$root/dist/$out"
 echo "built dist/$out for $url"

@@ -7,6 +7,8 @@ recordings/
 # the app key and server address
 app/release.env.json
 app/local.env.json
+# Firebase settings
+google-services.json
 # built APKs, server binary and local logs
 dist/
 server/bin/

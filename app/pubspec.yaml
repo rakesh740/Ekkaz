@@ -2,7 +2,7 @@ name: ekkaz_app
 description: "Ekkaz: a card game for friends and bots."
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-version: 0.0.3+3
+version: 0.0.4+4
 
 environment:
   sdk: ^3.11.5
